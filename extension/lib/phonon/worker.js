@@ -117,7 +117,8 @@ async function loadSingleThreaded(options) {
 /** What WebGPU adapter the browser hands out, if any: the cheap check before loading weights. */
 async function webGpuAdapter() {
   try {
-    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    // Changed for Smart Read Aloud: no wish on Windows, where Chrome ignores it and lists a warning as an error.
+    const adapter = await navigator.gpu?.requestAdapter(/Win/.test(navigator.platform) ? {} : { powerPreference: 'high-performance' });
     if (!adapter) return { hasWebGpu: false };
     // `info.isFallbackAdapter` in current browsers, `isFallbackAdapter` in older Chrome.
     return { hasWebGpu: true, adapter, fallbackAdapter: Boolean(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter) };

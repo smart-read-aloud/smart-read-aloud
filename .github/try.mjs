@@ -173,6 +173,15 @@ try {
   await first.hover('p >> nth=0');
   await nap(300);
   await picture(first, 'first-screen');
+  await first.setViewportSize({width: 1366, height: 641});  // a small laptop
+  const covered = await first.evaluate(() => {
+    const bar = document.querySelector('read-aloud-bar').getBoundingClientRect();
+    return [...document.querySelectorAll('h1,h2,p,li,table,input,button')].filter(x => {
+      const r = x.getBoundingClientRect();
+      return x.checkVisibility() && r.bottom > bar.top && r.top < bar.bottom && r.right > bar.left && r.left < bar.right;
+    }).map(x => x.id || x.textContent.slice(0, 30));
+  });
+  check('in the window of a small laptop its bar covers nothing', !covered.length, covered.join(' | '));
   const said = await first.evaluate(() => ReadAloudText.from(document.querySelector('p')).said.map(s => s.text));
   check('its table is told in sentences', said.includes('For hospital coffee, the price is low and the taste is bad.'), said.join(' | '));
   const one = await read(first, 'p >> nth=0');
@@ -199,8 +208,11 @@ try {
   check('the settings offer the two voices of the computer', voices === 'Preston,Zoey', voices);
   await picture(settings, 'settings');
   const info = await extensions.evaluate(id => chrome.developerPrivate.getExtensionInfo(id), id);
-  check('Chrome shows no error', !info.manifestErrors.length && !info.runtimeErrors.length,
-        JSON.stringify([...info.manifestErrors, ...info.runtimeErrors].map(e => e.message)));
+  const errors = [...info.manifestErrors, ...info.runtimeErrors].map(e => e.message);
+  // Chrome's own words for a computer without a graphics chip, such as the ones GitHub lends out
+  const chip = errors.filter(e => /No available adapters|WebGPU Context Provider/.test(e));
+  check('Chrome shows no error', errors.length === chip.length, JSON.stringify(errors));
+  if (chip.length) console.log('     no graphics chip here: the voice runs on the processor alone');
   console.log('     permissions Chrome shows: ' + JSON.stringify(info.permissions.simplePermissions.map(p => p.message)));
   await browser.close();
 } catch (e) {

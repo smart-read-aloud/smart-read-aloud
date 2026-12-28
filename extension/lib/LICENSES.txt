@@ -620,7 +620,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION 
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Phonon (lib/phonon): the runtime phonon-tts 0.10.2 (MIT or Apache 2.0) and the model phonon-31m-en with the voices Preston and Zoey (Apache 2.0), by Gradium. https://huggingface.co/gradium/phonon-31m-en . The license texts lie beside the files.
+Phonon (lib/phonon): the runtime phonon-tts 0.10.2 (MIT or Apache 2.0) and the model phonon-31m-en with the voices Preston and Zoey (Apache 2.0), by Gradium. https://huggingface.co/gradium/phonon-31m-en . The license texts lie beside the files. One change of ours, marked in worker.js: on Windows the graphics chip is asked for without a wish.
 
 ==== lib/model/en-us/dict.txt: the CMU Pronouncing Dictionary, https://github.com/cmusphinx/cmudict ====
 
