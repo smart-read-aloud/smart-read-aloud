@@ -1,0 +1,1553 @@
+// Finds what a person would read on a page: paragraphs word for word, tables as sentences. No site has rules
+// of its own here.
+globalThis.ReadAloudText ||= (() => {
+  const SKIP =
+      'script,style,noscript,template,svg,canvas,video,audio,iframe,object,button,input,select,textarea,nav,footer,[role=navigation],[role=toolbar],[role=menu],[role=menubar],[role=tablist],[role=button],[role=contentinfo],[role=search],[aria-hidden=true],[hidden],sup:has(>a[href^="#"]),read-aloud-bar';
+  const RIGHTS = /©|\(c\) ?\d{4}|\bcopyright\b|all rights reserved/i;
+  const words = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) || []).length;
+  const inline = el =>
+      el.dataset?.bit !== undefined || /^(inline|contents|ruby)/.test(getComputedStyle(el).display);
+  const seen = el => getComputedStyle(el).display === 'contents' ||
+      el.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+          !(el.offsetWidth <= 1 && el.offsetHeight <= 1 && !inline(el));
+  const tidy = t => t.replace(/[\s\u00a0\u200b]+/g, ' ').trim();
+
+  // ---- symbols a voice would skip or misread
+  const SAY = [
+    [/[↑⬆⇑]{2,}\uFE0F?\s*/g, 'greatly increased '],
+    [/[↓⬇⇓]{2,}\uFE0F?\s*/g, 'greatly decreased '], [/[↑⬆⇑]\uFE0F?\s*/g, 'increased '],
+    [/[↓⬇⇓]\uFE0F?\s*/g, 'decreased '], [/\s*(→|⟶|➔)\s*/g, ' leads to '],
+    [/\s*≥\s*/g, ' at least '], [/\s*≤\s*/g, ' at most '], [/\s*±\s*/g, ' plus or minus '],
+    [/^[•▪◦●■]\s*/, '']
+  ];
+  // short forms are spoken in full, as a person reads them; capitals stay (IE is infective endocarditis)
+  const FULL = [
+    [/(^|[\s(\[“"—–-])(?:e\.\s?g\.|eg\b\.?),?/g, '$1for example,'],
+    [/(^|[\s(\[“"—–-])(?:i\.\s?e\.|ie\b\.?),?/g, '$1that is,'],
+    [/(^|[\s(\[])E\.\s?g\.,?/g, '$1For example,'], [/(^|[\s(\[])I\.\s?e\.,?/g, '$1That is,'],
+    [/\bvs\b\.?/g, 'versus'], [/(^|\s)w\/o(?=\s)/g, '$1without'], [/(^|\s)w\/(?=\s|\p{L}{2})/gu, '$1with ']
+  ];
+  // a voice drops and hurries inside parentheses: it gets commas instead; the words stay the same. f(x),
+  // Ca(OH)2 and list marks such as a) are left alone
+  function level(t) {
+    t = t.replace(/(\p{L})\((e?s)\)/gu, '$1$2');
+    let out = '';
+    const open = [];
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i], rest = t.slice(i + 1);
+      if (c === '(' || c === '[') {
+        const free = /(^|[\s,;:.!?–—“"‘'/-])$/.test(out) && !/^\s*$/.test(rest) &&
+            !(/\S$/.test(out) && /^[^\s()[\]]*[)\]][\p{L}\d-]/u.test(rest));
+        open.push(free ? !out.trim() ? 'start' : 'mid' : '');
+        if (!free) {
+          out += c;
+          continue;
+        }
+        out = out.trimEnd();
+        if (out && !/[“"‘]$/.test(out)) out += /[,.;:!?–—]$/.test(out) ? ' ' : ', ';
+        while (/\s/.test(t[i + 1])) i++;
+        continue;
+      }
+      if (c === ')' || c === ']') {
+        const o = open.pop();
+        if (o === '' || o === undefined && /^\s*\S{1,3}$/.test(out)) {
+          out += c;
+          continue;
+        }
+        out = out.trimEnd();
+        if (!/^\s*([.,;:!?)\]”"’]|$)/.test(rest) && !/[.,;:!?]$/.test(out))
+          out += o === 'start' ? ':' : ',';
+        continue;
+      }
+      out += c;
+    }
+    return out.replace(/,(\s*,)+/g, ',')
+        .replace(/\s+([,;:!?]|\.(?!\d))/g, '$1')
+        .replace(/,([;:!?]|\.(?!\d))/g, '$1');
+  }  // .05 is a number, not the end of a sentence
+  const UNITS = [
+    [/(\d)\s?hrs?\b\.?/g, '$1 hours'], [/(\d)\s?wks?\b\.?/g, '$1 weeks'], [/(\d)\s?yrs?\b\.?/g, '$1 years'],
+    [/(\d)\s?x(?=\s|$)/g, '$1 times'], [/(\d)\^([-−–]?\d+)/g, '$1 to the power of $2'],
+    [/\bat at least (\S+ (?:weeks|months|years|days|hours))/g, 'at $1 or more'],
+    [/([\p{Ll}\d%]\)?) (AND|OR) (?=[\p{L}\d(<>≥≤])/gu, (_, a, b) => `${a} ${b.toLowerCase()} `]
+  ];
+  const say = t => tidy(level([...SAY, ...FULL].reduce((s, [a, b]) => s.replace(a, b), t)));
+  const inFull = t => UNITS.reduce((s, [a, b]) => s.replace(a, b), t);
+  const unmark = t => t.replace(/([\p{L}\p{N})\]”"’'.,;:!?%])[*†‡§¶]+(?![\p{L}\p{N}])/gu, '$1')
+                          .replace(/^\s*[*†‡§¶]+\s*(?=\S)/, '');
+  // which word of the page belongs to each spoken word: equal words meet; what lies between two meeting
+  // points shares the page's words there; -1: only in the spoken text
+  const key = t => t.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  function pair(page, spoken) {
+    const a = page.map(key);
+    const b = spoken.map(key);
+    const n = a.length;
+    const m = b.length;
+    const D = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
+    const out = Array(m).fill(-1);
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        D[i][j] = a[i] && a[i] === b[j] ? D[i + 1][j + 1] + 1 : Math.max(D[i + 1][j], D[i][j + 1]);
+    let i = 0, j = 0, pi = 0, pj = 0;
+    const gap = (i1, j1) => {
+      for (let x = pj; x < j1 && i1 > pi; x++)
+        out[x] = pi + Math.min(i1 - pi - 1, Math.floor((x - pj) * (i1 - pi) / (j1 - pj)));
+    };
+    while (i < n && j < m)
+      if (a[i] && a[i] === b[j] && D[i][j] === D[i + 1][j + 1] + 1) {
+        gap(i, j);
+        out[j] = i++;
+        pi = i;
+        pj = ++j;
+      } else if (D[i + 1][j] >= D[i][j + 1])
+        i++;
+      else
+        j++;
+    gap(n, m);
+    return out;
+  }
+  // for each spoken word its place on the page: [node, from, node, to, the word there] or null
+  function spots(text, raw, map) {
+    const t = [...raw.matchAll(/\S+/g)];
+    return pair(t.map(m => m[0]), text.split(' ')).map(k => {
+      if (k < 0) return null;
+      const a = map[t[k].index], z = map[t[k].index + t[k][0].length - 1];
+      if (!a || !z) return null;
+      let w = t[k][0];
+      if (a[0] !== z[0] || z[1] - a[1] !== w.length - 1) {
+        const r = new Range();
+        r.setStart(a[0], a[1]);
+        r.setEnd(z[0], z[1] + 1);
+        w = r.toString();
+      }
+      return [a[0], a[1], z[0], z[1] + 1, w];
+    });
+  }
+  const sayCell = t =>
+      inFull(
+          say(t.replace(/\(\s+/g, ' (')
+                  .replace(/([\p{L}\d)-]+)\s*\/\s*([\p{L}\d-]+)(?= ratios?\b)/gu, '$1 to $2')
+                  .replace(/(?<!\p{L})([ACGTU])\s*>\s*([ACGTU])(?!\p{L})/gu, '$1 to $2')
+                  .replace(/(\d)\((?=\.?\d[\d.,]*\s?%?\))/g, '$1 (')
+                  .replace(
+                      /(\bet al\.?,?|\b(?:19|20)\d\d\)?|(?<!\b(?:range|iqr|ci|interval|median|mean|sd|scale|score|from|between|years?|ages?|aged))[\p{L})])([*†‡§¶]*)\s*\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\](?=$|[\s.,;:)])/giu,
+                      '$1$2, reference $3')
+                  .replace(
+                      /\b(N)o\.(?=\s*(?:of\b|\(|,|$))|\b(n)o\.(?=\s*of\b)/g,
+                      (_, a) => a ? 'Number' : 'number')
+                  .replace(/^No\.\s+(?=\p{Ll}{3})/u, 'Number of ')
+                  .replace(/(\bet al\.?,?)\s*\((\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\)/g, '$1, reference $2')))
+          .replace(/\s*&\s*/g, ' and ')
+          .replace(/\band\s*\/\s*or\b/gi, 'and or')
+          .replace(
+              /(\d\s?(?:mg|mcg|[µμ]g|g|mL|IU|units?))\s*\/\s*(?=\p{L}[\p{L} -]*\s\d[\d.,]*\s?(?:mg|mcg|[µμ]g|g|mL|IU|units?)(?!\p{L}))/gu,
+              '$1 and ')
+          .replace(
+              /(\p{L}[\p{L})]|\))(?<!(?<!\p{L})\p{Lu}+(?=\s*\/\s*\p{Lu}+(?!\p{L})))\s*\/\s*(?=\p{L}\p{L}|\()(?!(?:[dmµμu]?[Ll]|k?g|min|hrs?|hours?|days?|wks?|weeks?|months?|yrs?|years?|m[23²³]|mm[23²³]?|cm|hpf|sec|[mµμn]?mol|kcal|second|minute|person|capita)(?![\p{L}]))/gu,
+              '$1 or ')
+          .replace(/\s*<\s*/g, ' less than ')
+          .replace(/\s*>\s*/g, ' more than ')
+          .replace(/[✓✔]/g, 'yes')
+          .replace(/[✗✘]/g, 'no')
+          .replace(/[.;,:]$/, '')
+          .replace(
+              /(increased|decreased) (\p{Lu})(?=\p{Ll}+(?![\p{Ll}+⁺]))/gu,
+              (_, a, c) => a + ' ' + c.toLowerCase())
+          .trim();
+  const low = t => {
+    const w = t.match(/^[\p{L}\p{N}]+/u)?.[0] || '';
+    return /^\p{Lu}\p{Ll}+$/u.test(w) && !/^(?:[-–]\p{Lu}|[+⁺])/u.test(t.slice(w.length)) ||
+            /^A (?=\p{Ll})/u.test(t) ?
+        t[0].toLowerCase() + t.slice(1) :
+        t;
+  };
+  const cap = t => /^[a-zà-ÿ](?!\p{Ll}*\p{Lu})/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t;
+  const and = a => {
+    const c = a.some(x => /[,:]/.test(x)) ? ';' : ',';
+    return a.length < 2           ? a.join('') :
+        a.length < 3 && c === ',' ? a.join(' and ') :
+                                    a.slice(0, -1).join(c + ' ') + c + ' and ' + a.at(-1);
+  };
+
+  // ---- tables: told in sentences. Every word of the table is said; what is added only joins them. Nothing
+  // here knows any one page
+  function grid(table) {
+    const rows = [...table.rows].filter(seen), out = rows.map(() => []);
+    rows.forEach((tr, r) => {
+      let c = 0;
+      for (const cell of tr.cells) {
+        while (out[r][c]) c++;
+        for (let y = 0; y < Math.max(1, cell.rowSpan) && r + y < rows.length; y++)
+          for (let x = 0; x < Math.max(1, cell.colSpan); x++)
+            out[r + y][c + x] = {cell, again: y > 0 || x > 0, above: y > 0, from: r};
+        c += Math.max(1, cell.colSpan);
+      }
+    });
+    return {
+      rows,
+      out: out.map(r => Array.from(r, c => c || {cell: null, again: true})),
+      cols: Math.max(0, ...out.map(r => r.length))
+    };
+  }
+  // a small raised sign is a power (10⁹), the mark of a footnote (‹a›), or part of the word (Ca2+, mm3)
+  const high = el => {
+    if (el.closest('sup')) return true;
+    const y = getComputedStyle(el);
+    const up = el.parentElement && getComputedStyle(el.parentElement);
+    return !!up && parseFloat(y.fontSize) < parseFloat(up.fontSize) * .95 && inline(el) &&
+        (/^(super|text-top|top)$|^[1-9]/.test(y.verticalAlign) ||
+         y.position === 'relative' && (parseFloat(y.bottom) > 0 || parseFloat(y.top) < 0));
+  };  // raised, by its tag or only by its style
+  const torn = (t, br) => /[\p{Ll}\d]-\s*$/u.test(t) &&
+      /^\s*\p{Ll}/u.test(br.nextSibling?.textContent || '');  // one word over two lines: 3-<br>chloropropane
+  const BASE = /(?:^|[^\p{L}\d.,])(?:10|[2-9])$/u;
+  const MARK = '(?:[*†‡§¶]+|‹\\w{1,2}›)';
+  const raised = (n, before) => {
+    const t = tidy(n.textContent), b = before.trimEnd();
+    if (/^\w{1,2}$/.test(t) && (n.closest('a[href]') || n.querySelector('a[href]'))) return `‹${t}›`;
+    if (t === '2' && /(^|[^\p{L}])([RrIχη]|eta|chi)$/iu.test(b)) return ' squared';
+    if (/^[-−–]?\d+$/.test(t) && /\d$/.test(b))
+      return /^\d{1,2}$/.test(t) && !BASE.test(b) ? `‹${t}›` : ` to the power of ${t}`;
+    return /^([a-z]|\d{1,2})$/i.test(t) &&
+            (!b || /^[a-z]$/.test(t) && /[\d%]$/.test(b) ||
+             /[\p{L})\].,;:]$/u.test(b) && !/(^|[^\p{L}])[mckµμn]?m$/u.test(b)) ?
+        `‹${t}›` :
+        t;
+  };
+  // the points of a cell in their order: [{ text, sub }]. A point keeps the smaller points under it, and text
+  // beside a list counts as well
+  function points(cell, inList) {
+    const out = [];
+    let line = '';
+    const LIST = /^(UL|OL)$/;
+    const flush = () => {
+      const t = tidy(line);
+      line = '';
+      if (t) out.push({text: t, sub: []});
+    };
+    const items = list => {
+      const got = [];
+      for (const n of list.children) {
+        if (n.matches(SKIP) || !seen(n)) continue;
+        const p = LIST.test(n.tagName) ? items(n) : points(n, true);
+        LIST.test(n.tagName) && got.length ? got.at(-1).sub.push(...p) : got.push(...p);
+      }
+      return got;
+    };
+    const walk = el => {
+      for (const n of el.childNodes) {
+        if (n.nodeType === 3) {
+          line += n.data;
+          continue;
+        }
+        if (n.nodeType !== 1 || n.matches(SKIP) || !seen(n)) continue;
+        if (n.tagName === 'BR') {
+          if (torn(line, n))
+            line = line.trimEnd();
+          else if (/\S/.test(line) && /^\s*\([^)]*\)/.test(n.nextSibling?.textContent || ''))
+            line += ' ';
+          else if (
+              !inList && /^\s*\p{Lu}.*[^\s.;:,]\s*$/su.test(line) &&
+              /^\s*\p{Ll}{2,}(?![\p{L}-])/u.test(n.nextSibling?.textContent || ''))
+            line = line.trimEnd() +
+                (/\b(?:and|or|of|the|an?|with|for|to|in|by|at|on|from)$/i.test(line.trimEnd()) ? ' ' : ', ');
+          else
+            inList ? line += ' ' : flush();
+          continue;
+        }
+        if (high(n)) {
+          line += raised(n, line);
+          continue;
+        }
+        if (LIST.test(n.tagName)) {
+          flush();
+          const p = items(n);
+          out.length && (inList || /:$/.test(out.at(-1).text)) ? out.at(-1).sub.push(...p) : out.push(...p);
+        } else if (inline(n))
+          walk(n);
+        else {
+          flush();
+          walk(n);
+          flush();
+        }
+      }
+    };
+    walk(cell);
+    flush();
+    return out.length === 2 && !out[0].sub.length && !/\d|:$/.test(out[0].text) && number(out[1].text) ?
+        [{text: `${out[0].text} ${out[1].text}`, sub: out[1].sub}] :
+        out;  // Male<br>31 is one point
+  }
+  // what stands in a cell, read off the page piece by piece and without the code above, so that a mistake
+  // there is noticed; only footnote links and buttons are left out
+  function plainly(cell) {
+    let out = '', last = null;
+    const w = document.createTreeWalker(cell, 5);
+    for (let n; n = w.nextNode();) {
+      if (n.nodeType === 1) {
+        if (n.tagName === 'BR' && !torn(out, n)) out += '\n';
+        continue;
+      }
+      const p = n.parentElement, s = p.closest(SKIP);
+      if (s && s !== cell && cell.contains(s) || !seen(p)) continue;
+      let b = p;
+      while (b !== cell && inline(b) && b.tagName !== 'LI') b = b.parentElement;
+      if (last && b !== last) out += '\n';
+      last = b;
+      out += high(p) ? raised(p, out) : n.data;
+    }
+    return out;
+  }
+  function isData(t) {
+    if (t.querySelector('table')) return false;
+    const g = grid(t);
+    if (g.cols < 2 || g.rows.length < 2) return false;
+    const own = g.out.flat().filter(c => c.cell && !c.again).map(c => c.cell);
+    const n = own.map(c => words(c.textContent));
+    if (t.matches('[role=presentation],[role=none]') &&
+        !(g.cols > 2 && g.rows.length > 3 && n.reduce((a, b) => a + b, 0) / n.length <= 6 &&
+          own.every(c => parseFloat(getComputedStyle(c).borderTopWidth) > 0)))
+      return false;  // called layout by the page, yet drawn as a table: small cells, each with its border
+    return n.reduce((a, b) => a + b, 0) / n.length <= 40 && n.filter(Boolean).length >= 3;
+  }
+  const lines = c => plainly(c).split(/\n+/).map(tidy).filter(Boolean);
+  const bag = t =>
+      (sayCell(t.replace(/‹\w+›/g, '')).toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.%-]*/gu) ||
+       []).map(w => w.replace(/[.]+$/, ''));
+  function lacking(cells, text) {
+    const have = new Map();
+    for (const w of bag(text)) have.set(w, (have.get(w) || 0) + 1);
+    return [...cells].filter(Boolean).flatMap(c => lines(c).flatMap(bag)).filter(w => {
+      const n = have.get(w) || 0;
+      have.set(w, n - 1);
+      return n < 1;
+    });
+  }
+  const cellsOf = table => [...table.querySelectorAll('td,th,caption')].filter(seen).filter(
+      c => !c.querySelector('td,th'));
+  const missing = (table, said) => lacking(
+      cellsOf(table),
+      said.map(s => s.text).join(' ') + ' ' +
+          (said.credit ||
+           ''));  // credit: short forms explained inside a sentence, there the two places are one
+  const several = t =>
+      /[^sui]s$/i.test(t.replace(/\(.*?\)|[*†‡§¶]|‹\w+›/g, '').split(',')[0].trim());
+  const bold = c => {
+    const w = document.createTreeWalker(c, 4);
+    let n;
+    while ((n = w.nextNode()) && !n.data.trim());
+    return n && getComputedStyle(n.parentElement).fontWeight >= 600;
+  };
+  const color = c => {
+    for (let e = c; e && e.tagName !== 'TABLE'; e = e.parentElement) {
+      const k = getComputedStyle(e).backgroundColor;
+      if (!/^rgba\(.*, 0\)$|transparent/.test(k)) return k;
+    }
+    return '';
+  };
+  const inked = c => {
+    const w = document.createTreeWalker(c, 4);
+    let n;
+    while ((n = w.nextNode()) && !n.data.trim());
+    const y = n && getComputedStyle(n.parentElement);
+    return y ? [y.color, y.fontWeight >= 600, y.textTransform, y.textAlign] : [];
+  };
+  const number = t => /^[^\p{L}\d]*\d/u.test(t) && !/^\d+-\p{L}/u.test(t);
+  // is the first row the names of the columns though the page does not say so? Yes when it looks unlike every
+  // row under it, when only its corner is empty, or when words stand over two columns of numbers; otherwise
+  // there is no guess
+  function names(out, i, head) {
+    const T = c => c.cell ? tidy(plainly(c.cell)) : '';
+    const top = out[i].map((c, k) => T(c) || (k && head ? head[k] : ''));
+    const data = top.slice(1);
+    const below = out.slice(i + 1).filter(r => new Set(r.map(c => c.cell)).size > 1);
+    if (top.length === 2 && !head && top.every(t => t && words(t) < 6 && !number(t))) {
+      const b = below.map(r => T(r[1])).filter(Boolean), n = sayCell(top[1]);
+      if (b.length > 2 && b.every(number) && (trait(n) || figure(n) || UNIT.test(n))) return true;
+    }
+    if (top.length < 3 || below.length < 2 || !data.every(Boolean) || new Set(data).size < data.length ||
+        top.some(t => words(t) > 12))
+      return false;
+    const col = data.map((_, k) => below.map(r => T(r[k + 1])).filter(Boolean));
+    if (data.some((t, k) => number(t) && !/^(19|20)\d\d$/.test(t) && col[k].some(number))) return false;
+    const look = c => c.cell && T(c) ? [color(c.cell), ...inked(c.cell)] : null;
+    const mine = out[i].map(look).filter(Boolean);
+    const theirs = below.slice(0, 6).flat().map(look).filter(Boolean);
+    return mine[0].some((v, k) => v !== '' && mine.every(m => m[k] === v) && !theirs.some(m => m[k] === v)) ||
+        !top[0] && below.every(r => T(r[0])) ||
+        col.filter((c, k) => c.length > 1 && c.every(number) && !number(data[k])).length > 1;
+  }
+  // what a table is made of: its title, the names of its columns, its rows, the footnotes and the short forms
+  // explained at its foot (or right after it)
+  function shape(table, after = []) {
+    const {rows, out, cols} = grid(table);
+    const one = r => [...new Set(out[r].map(c => c.cell).filter(Boolean))];
+    const text = c => tidy(plainly(c));
+    const body = [];
+    const notes = new Map();
+    const short = new Map();
+    const loose = [];
+    let title = table.caption && seen(table.caption) ? text(table.caption) : '';
+    let titleEl = table.caption;
+    let head = null;
+    let i = 0;
+    let headOpen = true;
+    asides = new Set();
+    const nameOf = t => {
+      const n = sayCell(t);
+      if (/\([^()]*\)\s*$/.test(t)) asides.add(n);
+      return n;
+    };
+    plus = out.flat().some(c => c.cell && /^\++$/.test(text(c.cell)));
+    const all = rows.map(r => r.innerText).join(' ');
+    const foot =
+        t => {  // "*may be absent", "SBP = systolic blood pressure; ...": true when the line is one of these
+          const marks = t.split(new RegExp(`(?=(?:^|\\s)${MARK}\\s*\\S)`, 'u'));
+          const rest = [];
+          for (const m of marks) {
+            const k = tidy(m).match(new RegExp(`^(${MARK})[\\s:.)]*(.+)$`, 'u'));
+            k ? notes.set(k[1], {text: k[2].replace(/[.;,]+$/, '')}) : m.trim() && rest.push(m);
+          }
+          const left =
+              rest.join(' ').split(/;|\.(?=\s|$)|,(?=[^,;=]+=)/).map(tidy).filter(Boolean).filter(p => {
+                const k = p.match(/^([^=]{1,20}?)\s*=\s*([^=]+)$/);
+                if (!k || /^\d/.test(k[1]) || words(k[1]) > 3) return true;
+                short.set(tidy(k[1]), {text: k[2]});
+                return false;
+              });
+          const did = marks.length > rest.length ||
+              left.length <
+                  rest.join(' ').split(/;|\.(?=\s|$)|,(?=[^,;=]+=)/).map(tidy).filter(Boolean).length;
+          if (did) loose.push(...left);
+          return did;
+        };
+    const firsts = out.map(r => r[0]?.cell && new Set(r.map(c => c.cell)).size > 1 ? !!text(r[0].cell) : null)
+                       .filter(x => x !== null);
+    const gaps =
+        firsts.some((x, k) => !x && firsts.slice(0, k).includes(true) && firsts.slice(k).includes(true)) ||
+        cols > 2 && firsts.lastIndexOf(true) > 0 && firsts.includes(false) && !!out[0][0]?.cell &&
+            !text(out[0][0].cell);
+    for (; i < rows.length; i++) {
+      const c = one(i);
+      const wide = c.length === 1 && cols > 1;
+      const t = wide ? text(c[0]) : '';
+      if (c.every(x => !text(x))) continue;
+      if (wide && !title && !body.length && !head && i < rows.length - 1) {
+        title = t;
+        titleEl = rows[i];
+        continue;
+      }
+      const alone = !wide && c.length > 1 && text(c[0]) && !c.slice(1).some(text);
+      if (alone) {
+        headOpen = false;
+        body.push({el: rows[i], line: text(c[0])});
+        continue;
+      }  // a name with nothing beside it stands over the rows that follow
+      const heady = !wide && c.length > 1 && i < rows.length - 1 &&
+          (rows[i].closest('thead') || c.filter(text).every(x => x.tagName === 'TH') ||
+           !body.length && (!head || headOpen && new Set(head).size < head.length) && c.length === cols &&
+               names(out, i, head) ||
+           !body.length && !head && c.filter(text).every(bold) &&
+               out[i + 1].slice(1).some(x => x.cell && text(x.cell) && !bold(x.cell)));
+      if (heady) {
+        const h = out[i].map(x => x.cell ? nameOf(text(x.cell).replace(/(?:\s*\.){2,}$|\s*…$/, '')) : '');
+        head = head && headOpen ?
+            h.map((x, k) => x && head[k] && x !== head[k] ? `${head[k]}\u2063, ${x}` : x || head[k]) :
+            h;
+        headOpen = true;
+        body.length && body.push({el: rows[i], gone: true});
+        continue;
+      }
+      headOpen = false;
+      if (wide) {
+        const ls = lines(c[0]);
+        if (ls.filter(l => foot(l)).length) {
+          for (const l of ls)
+            if (!new RegExp(`^${MARK}|=`, 'u').test(l)) loose.push(l);
+        } else
+          body.push({el: rows[i], line: t});
+        continue;
+      }
+      const first = out[i][0].cell, cells = [];
+      out[i].forEach((x, k) => {
+        if (!k || !x.cell || x.cell === first) return;
+        const p = cells.at(-1);
+        if (p?.cell === x.cell) {
+          if (head?.[k] && !p.h.includes(head[k])) p.h.push(head[k]);
+          return;
+        }
+        if (x.above &&
+            out[i].some(
+                (y, j) => j && y.above && y.from === x.from && y.cell.rowSpan === x.cell.rowSpan &&
+                    words(text(y.cell)) > 6))
+          return;
+        cells.push({cell: x.cell, h: head?.[k] ? [head[k]] : [], p: points(x.cell)});
+      });  // a long cell that reaches down over several rows is said once, together with what reaches down
+           // beside it
+      const own = new Set([first, ...cells.map(x => x.cell)]);
+      const parts = first ? lines(first).filter(l => !/^[-–—•]$/.test(l)) : [];
+      // several names in one cell and as many numbers beside them: each name with its own number
+      if (parts.length > 1 && cells.length &&
+          cells.every(c => c.p.length === parts.length && c.p.every(p => number(p.text)))) {
+        parts.forEach((l, n) => body.push({
+          el: rows[i],
+          label: sayCell(l),
+          cells: cells.map(c => ({...c, p: [c.p[n]]})),
+          head: head?.slice(1).some(Boolean) && head,
+          own: []
+        }));
+        continue;
+      }
+      const last = body.findLast(r => !r.gone);
+      const shared =
+          head && gaps && last?.label && !text(first) && cells.some(c => text(c.cell)) ? last.label : '';
+      if (shared && last.cells)
+        for (let k = 0; k < cells.length && !text(cells[k].cell); k++) {
+          const up = last.cells.find(c => c.h.join() === cells[k].h.join());
+          if (up?.p.length) cells[k] = {...cells[k], p: up.p};
+        }  // a name beside the first of several rows holds for the empty places under it; a line of its own
+           // ends it
+      body.push({
+        el: rows[i],
+        label:
+            shared || (first ? nameOf(first.querySelector('p,div,li') ? parts.join(', ') : text(first)) : ''),
+        cells,
+        head: head?.slice(1).some(Boolean) && head,
+        own
+      });
+    }
+    for (const t of after) foot(t);
+    return {
+      rows,
+      told: new Set(),
+      title,
+      titleEl,
+      by: (head?.[0] || '').replace(new RegExp(MARK, 'gu'), ''),
+      heads: head,
+      body,
+      notes,
+      short,
+      loose: [...new Set(loose)]
+    };
+  }
+  // is a line after a table its footnote or its list of short forms?
+  const belongs = (t, table) => {
+    const all = plainly(table), k = t.match(new RegExp(`^\\s*(${MARK})`, 'u'));
+    if (k) return all.includes(k[1]);
+    const s = [...t.matchAll(/(?:^|[;,.]\s*)([^=;,.]{1,20}?)\s*=\s*[^=;]+/g)];
+    return s.length > 0 && s.some(m => all.includes(tidy(m[1]))) && words(t) < 120;
+  };
+  let plus = false, asides = new Set();
+  const sign = t => /^\++$/.test(t)           ? t.replace(/\+/g, 'plus ').trim() :
+      /^([-–—−‐‑―/]|_+)$/.test(t) ? plus && /[-–—−‐‑―]/.test(t) ? 'minus' : '' :
+                                                t;
+  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const neat = t => tidy(t)
+                        .replace(/\s+([,;:]|\.(?!\d))/g, '$1')
+                        .replace(/,(\s*,)+/g, ',')
+                        .replace(/,\s*([;:]|\.(?!\d))/g, '$1');
+  // the words of one row, ready to be said: a footnote stands where its mark is, a short form is explained
+  // the first time it comes
+  function ready(row, S) {  // how many people a column stands for (n = 50) and its reference are said once
+    const late = [];
+    const put = (t, again = ', with the same note,') => {
+      t = t.replace(new RegExp(`(${MARK})(?![\\p{L}\\p{N}])`, 'gu'), (_, k, at) => {
+        const n = S.notes.get(k);
+        if (!n) return '';
+        if (n.said) return again;
+        n.said = true;
+        const x = sayCell(n.text);
+        if (words(x) <= 14 && !/[.;:]\s/.test(x)) return `, ${low(x)},`;
+        late.push(`A note on ${low(tidy(t.slice(0, at)).split(' ').slice(-5).join(' '))}: ${x}.`);
+        return '';
+      });
+      for (const [k, s] of S.short)
+        if (!s.said) {
+          const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${esc(k)})(?![\\p{L}\\p{N}])`, 'u');
+          if (re.test(t)) {
+            s.said = true;
+            t = t.replace(re, (_, a, b) => `${a}${b}, meaning ${low(sayCell(s.text))},`);
+          }
+        }
+      return neat(t);
+    };
+    // an AND or OR that the table writes between two points joins just these two
+    const join = ps => {
+      const got = [];
+      let c = '';
+      for (const p of ps) {
+        let t = sign(p.text);
+        let end = t.match(/^(.*?)[\s,;]*\b(and|or)$/i);
+        let start = t.match(/^(and|or)\b[\s,;]+(.+)$/i);
+        if (/^(and|or)$/i.test(t)) {
+          c = t.toLowerCase();
+          continue;
+        }
+        if (start) {
+          c = start[1].toLowerCase();
+          t = start[2];
+          end = t.match(/^(.*?)[\s,;]*\b(and|or)$/i);
+        }
+        got.push({t: end ? end[1] : t, sub: p.sub, c: got.length ? c : ''});
+        c = end ? end[2].toLowerCase() : '';
+      }
+      return got.map(p => ({t: put(low(sayCell(p.t))), c: p.c, sub: join(p.sub)}))
+          .filter(p => p.t || p.sub.length);
+    };
+    const done = {
+      label: put(low(row.label ?? sayCell(row.line))),
+      raw: row.label || '',
+      late,
+      cells:
+          (row.cells ||
+           []).map(c => ({
+                     raw: c.h,
+                     h: c.h.map(
+                         h => put(low(S.told.has(h) &&
+                                          h.replace(
+                                               /,?\s*\bn\s?=\s?\d+(,\d{3})*|, reference [\d, –-]*\d/gi, '')
+                                              .trim() ||
+                                      h),
+                                  '')
+                                  .replace(
+                                      /^.*$/,
+                                      t => S.told.has(h) && row.cells.length === 1 && words(h) > 6 ? '' : t)
+                                  .replace(/,$/, '')),
+                     p: join(c.p)
+                   }))
+    };
+    for (const c of row.cells || [])
+      for (const h of c.h) S.told.add(h);
+    return done;
+  }
+  const point = p => p.sub.length ? p.t ? `${p.t}, such as ${list(p.sub)}` : list(p.sub) : p.t;
+  const list = ps => {
+    const out = [];
+    for (const p of ps)
+      p.c && out.length ? out[out.length - 1] += `, ${p.c} ${point(p)}` : out.push(point(p));
+    return and(out);
+  };
+  // a row as a sentence. Columns that are things: "Mass, kg: 5 for Venus and 6 for Earth". Traits, or not
+  // known which: a form that is right for both, "For TSI: Graves disease, plus; thyroiditis, minus", or when
+  // long "Struvite. Cause: .... Treatment: ....". No names: "Clinical features include ..., such as ... and
+  // .... They also include ...". A name that is no noun (Mild, Microcytic), a question or a single point: the
+  // name, then what stands there
+  const SIGNS = /^(plus|minus|yes|no)( plus)*$/;
+  const DESCRIBES =
+      /^(mild|moderate|severe|early|late|acute|chronic|normal|abnormal|high|low|primary|secondary|other|present|absent|\S+(ic|al|ive|ous|ary|ory|ed))$/i;
+  // are the names of the columns things that the name of the row is told about (Mercury, Placebo), so that "5
+  // for Mercury" is right? Only what the table itself shows counts: units beside the rows, "n = 50", names
+  // that are counted on (type 1, type 2), rows of numbers next to rows of words; units over the columns, or a
+  // column of numbers next to one of words, speak against it
+  const UNIT =
+      /(?:^|,)\s*(?:10 to the power of [-−–]?\d+ ?)?(%|°\s?\w?|(?:mm ?Hg|bpm|kcal|kPa|[kcmdµμnpMG]?(?:g|L|m|s|mol|Eq|J|Pa|W|Hz|V|IU|U)|hours?|days?|weeks?|months?|years?|min|minutes?|seconds?|liters?|K)[23²³]?(?![\p{L}\d])(?:\/[\p{L}\d.²³]+)*)$/u;
+  function areThings(rows, heads) {
+    const names = [...new Set(heads.slice(1).filter(Boolean))];
+    const hs = names.map(h => tidy(h.replace(new RegExp(MARK, 'gu'), '')));
+    const units = a => new Set(a.map(t => t.match(UNIT)?.[1]).filter(Boolean)).size;
+    const stem = t => t.replace(/^(19|20)\d\d$/, '#').replace(/(^|\s)(\d+|[IVX]+|\p{Lu})$/u, '');
+    const kind = t => !t || SIGNS.test(t) || /^(none|n\/?a|n\/?r|nil|[-–—−‐‑―_+]+)$/i.test(t) ?
+        '' :
+        number(t) ? 'n' :
+                    't';
+    const text = c => c ? tidy(c.p.map(p => p.text).join(' ')) : '';
+    const grid = rows.map(r => r.cells.map(text));
+    const cols = names.map(h => rows.map(r => text(r.cells.find(c => c.h.includes(h)))));
+    const pure = (a, n) => {
+      const k = a.map(kind).filter(Boolean);
+      return k.length >= n && new Set(k).size === 1 && (k[0] === 'n' || new Set(a.filter(Boolean)).size > 1) ?
+          k[0] :
+          '';
+    };
+    const across = grid.map(g => new Set(g.map(kind).filter(Boolean)).size === 1 ? kind(g.find(kind)) : '');
+    const both = (a, n) => ['n', 't'].every(k => a.filter(x => x === k).length >= n);
+    if (hs.length < 2 || units(hs) > 1 || both(cols.map(c => pure(c, 3)), 1)) return -1;
+    return units(rows.map(r => r.label)) > 1 || hs.filter(h => GROUP.test(h)).length > 1 ||
+            stem(hs[0]) !== hs[0] && hs.every(h => stem(h) === stem(hs[0])) ||
+            across.every(Boolean) && both(across, 2) ?
+        1 :
+        0;  // 1: things, -1: surely not, 0: not known
+  }
+  // which way does the table look? 'traits': the columns tell something about the name of the row (cause,
+  // dose). 'things': the row tells something about the columns (type 1, placebo). The words of the names
+  // decide first, then what the table shows; '' when neither does
+  const GROUP = /\bn ?= ?\d/i;
+  function facing(rows, heads) {
+    const hs = [...new Set(heads.slice(1).filter(Boolean))];
+    const ls = [...new Set(rows.map(r => r.label).filter(Boolean))];
+    const share = (a, f) => a.length ? a.filter(f).length / a.length : 0;
+    const real = hs.filter(h => !figure(h));
+    const seen = areThings(rows, heads);
+    const feature =
+        /^(?:feature|characteristic|parameter|variable|property|attribute|aspect|criterion|criteria)s?$/.test(
+            one(noun(heads[0] || '')));
+    if (share(hs, h => !GROUP.test(h) && (trait(h) || figure(h))) >= .5) return 'traits';
+    return real.length > 1 && seen >= 0 && !real.some(h => !GROUP.test(h) && trait(h)) &&
+                (share(ls, trait) >= .5 || feature) ||
+            seen > 0 ?
+        'things' :
+        '';
+  }
+  // ---- a name and what stands there as a whole sentence, only where the grammar is certain: the last word
+  // of the name decides the verb (the cause IS, findings INCLUDE, ultrasound SHOWS) and what stands there
+  // must fit it. Everything else is said as "Name: what stands there", which is always right
+  const set = s => new Set(s.split(' '));
+  // BE: numbers or words may stand there. BE_WORDS: words only ("Treatment" over numbers is a group of a
+  // trial). SHOW: a look or a test. MANY: names of several things. OTHER: traits as well, but whole sentences
+  // often stand there. FIGURES: what a study counts
+  const BE = set(
+      'age duration onset frequency prevalence incidence size weight height mass volume length width depth diameter radius thickness temperature level concentration count rate ratio pressure ph score stage grade type class category year date population area cost price speed severity risk sensitivity specificity accuracy probability percentage proportion number average median range value limit time timing period interval phase density output resistance saturation gradient clearance half-life status prognosis dose dosage amount quantity strength capacity yield distance rank order lifespan survival mortality incubation latency uptake preload afterload contractility motility tone calcium phosphate phosphorus potassium sodium chloride magnesium bicarbonate glucose protein albumin creatinine urea bun bilirubin iron ferritin transferrin hemoglobin haemoglobin hematocrit lactate ammonia cholesterol triglycerides cortisol aldosterone renin insulin testosterone estrogen progesterone prolactin tsh t3 t4 pth lh fsh acth adh hcg afp mcv hco3 co2 pco2 paco2 po2 pao2 pt ptt inr osmolality osmolarity gravity turgor na+ k+ ca2+ cl- hco3- mg2+ h+');
+  const BE_WORDS = set(
+      'cause etiology aetiology trigger defect location site effect treatment therapy management prophylaxis prevention evaluation workup diagnosis presentation course inheritance gene mutation enzyme substrate product receptor target indication contraindication role vector reservoir host organism pathogen agent antigen stain morphology structure composition material method approach technique procedure regimen drug medication route administration source origin purpose name color colour shape consistency texture odor odour smell taste appearance distribution pattern innervation insertion nerve artery vein muscle organ tissue hormone vitamin deficiency toxin antidote precursor neurotransmitter country capital language currency author sponsor manufacturer owner');
+  const SEVERAL = set(
+      'treatment therapy management prophylaxis prevention evaluation workup etiology aetiology diagnosis presentation');
+  const SHOW = set(
+      'examination exam imaging ultrasound ultrasonography sonography mri ct x-ray radiograph radiography ecg ekg eeg emg echocardiogram echocardiography endoscopy colonoscopy bronchoscopy laparoscopy biopsy histology histopathology pathology cytology microscopy urinalysis spirometry angiography');
+  const MANY = set(
+      'features findings symptoms signs manifestations characteristics complications factors causes triggers examples effects uses indications contraindications criteria tests studies options associations conditions organisms pathogens agents drugs medications products sources lesions abnormalities changes interactions precautions mediators measures interventions treatments therapies components elements members types forms variants subtypes sites locations populations functions roles substrates inhibitors inducers receptors hormones genes mutations vitamins foods vectors hosts diseases disorders syndromes infections risks benefits advantages disadvantages strategies techniques methods');
+  const OTHER = set(
+      'mechanism pathogenesis pathophysiology description comment comments note notes remark remarks function action result results outcome outcomes explanation rationale reason reasons meaning definition interpretation significance implication implications detail details information reference references ref refs link website evidence history monitoring recommendation recommendations goal goals aim aims objective objectives conclusion conclusions classification equation formula example symbol abbreviation unit units total sum difference change state region');
+  const FIGURES = set('p or rr hr ci sd se sem df f t z r b β or* χ2 auc n p-value');
+  const main = n => n.replace(new RegExp(MARK, 'gu'), '').split(/,\s|:|\s[/=]/)[0].trim();
+  const noun = n =>
+      (main(n)
+           .split(
+               /\s(?:of|in|for|with|to|at|by|per|from|during|after|before|on|among|between|under|over|versus|required)\s/i)
+               [0]
+           .match(/\S+$/)
+           ?.[0] ||
+       '').toLowerCase();
+  const one = w => /(ss|us|is)$/.test(w) ? w : w.replace(/ies$/, 'y').replace(/s$/, '');
+  const MEASURED =
+      /^(?:serum|urine|urinary|plasma|blood|csf|arterial|venous|free|total|mean) [\p{L}\d+-]*(?:[^s\s]|ss|us|is)$/iu;
+  const traits = [BE, BE_WORDS, SHOW, MANY, OTHER];
+  const trait = n => {
+    const w = noun(n);
+    return traits.some(s => s.has(w) || s.has(one(w))) || MEASURED.test(main(n));
+  };
+  const figure = n => FIGURES.has(noun(n)) || /^(\d+ ?% ?)?ci\b|\bvalue$/i.test(main(n));
+  // a word that makes a clause of its own, unless it stands after "who", "that", "if" ...; an order ("stop
+  // the drug"); a beginning or an end that is no thing ("often without pain", "painful")
+  const VERB =
+      /\b(?:is|are|was|were|has|have|had|may|might|can|cannot|could|should|must|will|would|does|do|did|shows?|occurs?|appears?|remains|becomes?|develops?|requires?|involves?|contains?|includes?|consists?|depends?|indicates?|suggests?|persists?|resolves?|improves?|worsens?|responds?|arises?|varies|vary|tends?|seems?|allows?|prevents?|inhibits?|activates?|stimulates?|binds?|produces?|reduces?|affects|begins?|lasts|leads to|leads? to|results? in|presents? with|increases the|decreases the)\b/;
+  const BEFORE =
+      /\b(?:who|that|which|whose|whom|where|when|if|because|as|than|while|unless|until|once|whether|what|how|to)\b/;
+  const clause = t => {
+    const m = t.match(VERB);
+    return !!m && !BEFORE.test(t.slice(0, m.index));
+  };
+  const ORDER =
+      /^(?:avoid|give|start|stop|use|remove|treat|check|repeat|consider|add|begin|continue|discontinue|increase|decrease|reduce|obtain|perform|administer|monitor|observe|refer|replace|switch|take|apply|order|measure|test|screen|admit|provide|ensure|encourage|maintain|keep|limit|restrict|initiate|withhold|hold|do|try|correct|control|rule|identify|assess|evaluate|confirm|exclude|seek|call|wash|drink|eat|rest|ask|inform|educate|counsel|advise|recommend|select|choose|determine|calculate|place|insert|inject|infuse|titrate|taper|follow|understand|know|learn|see|inhibits|blocks|stimulates|increases|decreases|prevents|causes|binds|activates|relaxes|reduces|produces|converts|cleaves|acts|regulates|controls|carries|transports|stores|releases|secretes|supports|protects|helps|caused|defined|characterized|same|similar)\b(?!-)/i;
+  const LOOSE =
+      /^(?:often|usually|typically|commonly|generally|frequently|sometimes|occasionally|rarely|always|never|mostly|mainly|not|also|with|without|in|on|at|within|by|from|after|before|during|if|when|for|to|due|because|(?:more|less|most|least) (?:common|likely|frequent|often|severe)(?!\w* \w+ of))(?: |$)/i;
+  const QUAL =
+      /(?:^| )(?:\w{3,}(?:ic|ous|ful|less|able|ible|ed)|normal|abnormal|high|low|absent|present|common|rare|unknown|unclear|variable|positive|negative|bilateral|unilateral|mild|moderate|severe|acute|chronic|minimal|central|peripheral|proximal|distal|sudden|gradual|intact|warm|cool|cold|dry|moist|pale|soft|firm|hard|tender|mobile|fixed|small|large|early|late|same|different)$/i;
+  // "no fever and rash", "stop the drug and steroids": such a word would turn the points after it as well, so
+  // the sentence ends there and the next begins anew; so it does after a point with smaller points, an order
+  // or a sentence, unless the table itself writes AND or OR
+  const TURNS =
+      /\b(?:no|not|without|never|neither|nor|absence|absent|lacks?|lacking|loss|free of|negative for|avoid\w*|stop\w*|discontinu\w*|cessation|withdraw\w*|withh[eo]ld\w*|remov\w*|restrict\w*|exclu\w*|except|contraindicated)\b/i;
+  const full = p => clause(p.t) || ORDER.test(p.t);
+  const runs = ps => {
+    const out = [[]];
+    ps.forEach((p, i) => {
+      out.at(-1).push(p);
+      if (i < ps.length - 1 && !ps[i + 1].c &&
+          (p.sub.length || full(p) || full(ps[i + 1]) || TURNS.test(every([p]).join(' '))))
+        out.push([]);
+    });
+    return out;
+  };
+  const inRuns = (ps, lead, again) => runs(ps).map((r, i) => `${i ? again : lead} ${list(r)}`).join('. ');
+  const plainList = ps => runs(ps)
+                              .map(
+                                  (r, i) => !i                              ? list(r) :
+                                      full(r[0]) || /^also\b/i.test(r[0].t) ? cap(list(r)) :
+                                                                              `Also, ${list(r)}`)
+                              .join('. ');
+  const every = ps => ps.flatMap(p => [p.t, ...every(p.sub)]).filter(Boolean);
+  const quality = t => words(t) < 4 && QUAL.test(t);
+  const thing = t => !LOOSE.test(t) && !quality(t) && !number(t);
+  const COUNTED =
+      /^(?:less than|more than|at least|at most|about|approximately|up to|plus or minus)? ?[-−–]?[\d.,]+/;
+  // the sentence without its subject ("the dose is 81"), or '' when it is not certain. name: as the page
+  // writes it; said: the same with what a footnote adds
+  function natural(name, said, ps) {
+    const w = noun(name);
+    const m = main(name);
+    const rest = name.replace(new RegExp(MARK, 'gu'), '').slice(m.length);
+    const aside = rest && asides.has(name) && said === low(name) && words(rest) < 7;
+    const unit = rest.match(/^,\s*(.+)$/)?.[1];
+    const measured = unit && UNIT.test(unit) && words(unit) < 4 && said === low(name);
+    const all = every(ps);
+    const v = list(ps);
+    const broken = runs(ps).length > 1;
+    const tops = ps.map(p => p.t).filter(Boolean);
+    const sub = ps.some(p => p.sub.length);
+    if (!all.length || rest && !measured && !aside ||
+        measured &&
+            all.some(
+                t => /%|\p{L}/u.test(t.replace(
+                    /\b(?:less|more|than|at|least|most|about|approximately|to|plus|or|minus|n\/?[ar])\b/gi,
+                    ''))) ||
+        / (?:and|or) |\//.test(m) && !MANY.has(w) || /\d$|\b[IVX]+$/.test(m) && !BE.has(w))
+      return '';
+    if (all.some(
+            t => clause(t) || ORDER.test(t) || SIGNS.test(t) || /[.:;?](\s|$)/.test(t) || words(t) > 24 ||
+                /^(?:none|nil|see\b.*)$/i.test(t)))
+      return '';
+    const n = measured ? low(m) : aside ? said + ',' : said;
+    const the = /^(?:the|a|an|no|each|all|any|its|their)\s/i.test(n) ? '' : 'the ';
+    const be = BE.has(w) || MEASURED.test(m) && !MANY.has(w);
+    if (MANY.has(w))
+      return !measured && tops.every(thing) ? inRuns(ps, `${n} include`, 'They also include') : '';
+    if (SHOW.has(w))
+      return measured || tops.some(t => number(t) || LOOSE.test(t)) ? '' :
+          tops.every(t => quality(t))                               ? broken ? '' : `${n} is ${v}` :
+                                        tops.some(t => quality(t)) ? '' :
+                                                                     inRuns(ps, `${n} shows`, 'It also shows');
+    if (!be && !BE_WORDS.has(w) || !be && all.some(t => number(t) || COUNTED.test(t))) return '';
+    if (ps.length > 1 && !be && SEVERAL.has(w))
+      return tops.every(thing) ? inRuns(ps, `${the}${n} includes`, 'It also includes') : '';
+    return sub || broken || ps.length > 1 && !tops.every(t => words(t) < 7 && (thing(t) || be)) ?
+        '' :
+        `${the}${n}${measured ? ` in ${unit}` : ''} is ${v}`;
+  }
+  // the columns of a row, each with its name and what stands there; neighbors under one name are one
+  function columns(r) {
+    const cells = [];
+    for (const c of r.cells) {
+      const p = cells.at(-1);
+      p && c.h.length && p.h.join() === c.h.join() ? (p.more = (p.more || []).concat([c.p]), p.raw = null) :
+                                                     cells.push({h: c.h, raw: c.raw, p: [...c.p]});
+    }
+    return cells
+        .map(c => ({
+               n: and(c.h).replace(/:$/, '').replace(/:\s/g, ', '),
+               raw: c.raw?.length === 1 ? c.raw[0] : '',
+               p: c.p,
+               v: [c.p, ...(c.more || [])].map(plainList).filter(Boolean).join(', ')
+             }))
+        .filter(c => c.n || c.v)
+        .map(c => {
+          const k = c.n.lastIndexOf('\u2063, ');
+          return k < 0 ? c : {...c, up: c.n.slice(0, k), low: low(c.n.slice(k + 3))};
+        });
+  }
+  // one manner for all rows under the same names, so that the ear knows what comes next: which way it looks,
+  // which columns are said as sentences, and whether everything is short
+  function manner(rows, heads) {
+    const all = rows.flatMap(r => columns(r.heard));
+    const way = facing(rows, heads);
+    const names = [...new Set(all.map(c => c.raw))];
+    const sure = way === 'traits' ? names.filter(n => {
+      const c = all.filter(x => x.raw === n && x.v);
+      return n && c.length && c.every(x => natural(n, x.n, x.p));
+    }) :
+                                    [];
+    return {
+      way,
+      sure: new Set(sure.length * 2 >= names.length ? sure : []),
+      brief: all.every(c => brief(c, 5))
+    };
+  }
+  const brief = (c, n) => words(c.v) <= n && !/[,;:.?](\s|$)/.test(c.v) && !/[,;:?]/.test(c.n);
+  const stop = t => /[.?!]$/.test(t) ? t : t + '.';
+  function sentence(r, by = '', how) {
+    if (how) {
+      const told = columns(r);
+      const full = told.filter(c => c.v);
+      const none = told.filter(c => !c.v).map(c => c.n);
+      const empty = none.length ? [`nothing listed for ${and(none)}`] : [];
+      const name =
+          `${by && /^([IVX]{1,4}|\d{1,3}\p{L}?|\p{Lu})$/u.test(r.label) ? low(by) + ' ' : ''}${r.label}`
+              .replace(/:$/, '');
+      const start = name && `For ${name}`;
+      if (!full.length) return `${name ? start + ', ' : ''}nothing is listed.`;
+      // "Attention: test A, 9; test B, 10. Memory: ...": names in two rows
+      if (told.some(c => c.up)) {
+        const sets = [];
+        for (const c of told) {
+          const g = sets.at(-1);
+          c.up && g?.up === c.up ? g.of.push(c) : sets.push({up: c.up, of: [c]});
+        }
+        return [
+          name, ...sets.flatMap(({up, of}) => {
+            const has = of.filter(c => c.v);
+            const no = of.filter(c => !c.v).map(c => c.low || c.n);
+            if (!has.length) return `Nothing listed for ${up || and(no)}`;
+            if (!up || has.some(c => /[;:]|[.?!]\s/.test(c.v) || words(c.v) > 12))
+              return [
+                ...has.map(c => `${cap(c.n)}: ${c.v}`),
+                ...(no.length ? [`Nothing listed for ${and(of.filter(c => !c.v).map(c => c.n))}`] : [])
+              ];
+            return `${cap(up)}: ${
+                    [...has.map(c => `${c.low}, ${c.v}`),
+                     ...(no.length ? [`nothing listed for ${and(no)}`] : [])]
+                        .join('; ')}`;
+          })
+        ].filter(Boolean)
+            .map(stop)
+            .join(' ');
+      }
+      const signs = full.length > 1 && full.every(c => SIGNS.test(c.v));
+      const figures = full.filter(c => figure(c.raw));
+      const of = full.filter(c => !figure(c.raw));
+      // "The onset is sudden for type 1 and gradual for type 2", or "Mass, kg: 5 for Venus and 6 for Earth"
+      if (how.way === 'things' && !signs && of.length && of.every(c => c.n && brief(c, 8)) &&
+          of.reduce((a, c) => a + words(c.v + ' ' + c.n), 0) < 44) {
+        const lead = of.map(c => {
+          const s = natural(r.raw, r.label, c.p);
+          return s && s.slice(0, s.length - c.v.length);
+        });
+        return `${lead[0] && lead.every(x => x === lead[0]) ? lead[0] : name && name + ': '}${
+                [and([...of.map(c => `${c.v} for ${c.n}`), ...empty]), ...figures.map(c => `${c.n}, ${c.v}`)]
+                    .join('; ')}.`;
+      }
+      // "For type 4, the defect is ..., and the urine pH is less than 5.5"; longer: "Type 4. The defect is
+      // .... Findings include ...."
+      if (how.sure.size && !signs) {
+        const bits = full.map(c => how.sure.has(c.raw) ? natural(c.raw, c.n, c.p) : '');
+        const lead = !name                                      ? '' :
+            bits[0] && words(name) < 10 && !/[.:;?]/.test(name) ? start + ', ' :
+                                                                  stop(name) + ' ';
+        if (bits.every(b => b && !/[,;]|\. | and /.test(b)) && words(bits.join(' ')) <= 44) {
+          const t = and([...bits, ...(none.length ? [`nothing is listed for ${and(none)}`] : [])]);
+          return `${lead}${lead.startsWith('For ') ? t : cap(t)}.`;
+        }
+        return lead +
+            [...bits.map((b, k) => b || `${full[k].n ? full[k].n + ': ' : ''}${full[k].v}`), ...empty]
+                .map((t, k) => stop(k || !lead.startsWith('For ') ? cap(t) : t))
+                .join(' ');
+      }
+      if (signs || how.brief)
+        return `${name && start + ': '}${
+                [...full.map(c => c.n ? `${c.n}, ${c.v}` : c.v), ...empty].join('; ')}.`;
+      return [name, ...full.map(c => c.n ? `${cap(c.n)}${/\?$/.test(c.n) ? '' : ':'} ${c.v}` : cap(c.v)), ...empty.map(cap)].filter(Boolean).map(stop).join(' ');
+    }
+    const apart = r.cells.map(c => list(c.p)).filter(Boolean);
+    if (apart.length > 1)
+      return `${r.label ? r.label.replace(/:$/, '') + ': ' : ''}${
+          apart.join('; ')}.`;  // columns without names: what stands in two of them is no list
+    const all = r.cells.flatMap(c => c.p);
+    const v = plainList(all);
+    const name = r.label.replace(/:$/, '');
+    if (!name) return `${v}.`;
+    if (!v) return `${name}: nothing is listed.`;
+    const alone = () =>
+        `${stop(name)} ${all.reduce((a, p) => {
+                              p.c && a.length ? a[a.length - 1] += `, ${p.c} ${point(p)}` : a.push(point(p));
+                              return a;
+                            }, []).map(t => stop(cap(t))).join(' ')}`;
+    if (all.length > 1 && all.filter(p => /\S: \S/.test(p.t)).length * 2 >= all.length)
+      return alone();  // points that are pairs already ("at least 37 weeks: delivery") stand as sentences of
+                       // their own
+    const sure = natural(r.raw, name, all);
+    if (sure && (all.length < 2 || SHOW.has(noun(r.raw)) || MANY.has(noun(r.raw)))) return sure + '.';
+    if (all.length > 1 && all.some(full)) return alone();  // so do points that are sentences
+    if (all.length < 2 && !all[0]?.sub.length || words(name) > 8 || /[?.:]$/.test(name) || /\d/.test(name) ||
+        DESCRIBES.test(name) || !all.every(p => !p.t || thing(p.t) && !ORDER.test(p.t)))
+      return `${name}: ${v}.`;
+    const many = several(name);
+    return inRuns(
+               all, `${name} ${many ? 'include' : 'includes'}`,
+               many ? 'They also include' : 'It also includes') +
+        '.';
+  }
+
+  function tellTable(table, after) {
+    const S = shape(table, after);
+    const title = low(sayCell(S.title.replace(new RegExp(MARK, 'gu'), '')));
+    const said = [];
+    const add = (text, el) => {
+      text = neat(text.replace(/\u2063/g, ''));
+      if (words(text)) said.push({text: cap(text), el});
+    };
+    const heads = S.body.find(r => r.head)?.head;
+    const groups = heads && facing(S.body.filter(r => r.head === heads), heads) === 'things' ?
+        [...new Set(heads.slice(1).filter(h => h && !figure(h)))] :
+        [];
+    const met = groups.length > 1 && groups.length < 6 && !groups.some(h => /\u2063/.test(h)) ?
+        ready({label: '', cells: groups.map(h => ({h: [h], p: []}))}, S) :
+        null;  // the ear cannot look ahead: the opening says what is compared
+    add(
+        [
+          `Here is a table${title ? ` on ${title}` : ''}${
+              met ? `, comparing ${and(met.cells.map(c => c.h[0]))}` :
+                  S.by ? `, by ${low(S.by)}` :
+                         ''}.`,
+          ...(met?.late || [])
+        ].join(' '),
+        S.titleEl || S.rows[0]);
+    for (const h of new Set(S.body.map(r => r.head).filter(Boolean))) {
+      const rs = S.body.filter(r => r.head === h);
+      const firstOf = r => r.own?.values?.().next().value;
+      const col = r => ({h: [h[0]], p: r.label ? points(firstOf(r)) : [], cell: firstOf(r)});
+      if (!h[0] || !rs.every(firstOf)) continue;
+      const lists = h.length === 2 && rs.length > 1 && several(h[0]) && several(h[1]) &&
+          rs.every(r => r.cells.length < 2) &&
+          (rs.some(r => !r.label) || rs.some(r => !r.cells[0]?.p.length) || trait(h[0]) && trait(h[1]));
+      if (lists) {
+        const at = S.body.indexOf(rs[0]);
+        const all = {
+          el: rs[0].el.parentElement,
+          label: '',
+          head: h,
+          own: new Set(rs.flatMap(r => [...r.own])),
+          cells: [
+            {h: [h[0]], p: rs.flatMap(r => col(r).p)},
+            {h: [h[1]], p: rs.flatMap(r => r.cells.flatMap(c => c.p))}
+          ]
+        };
+        S.body = S.body.filter(r => r.head !== h);
+        S.body.splice(at, 0, all);
+        S.by = '';
+        continue;
+      }
+      if (rs.reduce((a, r) => a + words(r.label), 0) / rs.length > 9 ||
+          rs.every(r => points(firstOf(r)).length > 1)) {
+        S.by = '';
+        for (const r of rs) {
+          r.cells.unshift(col(r));
+          r.label = '';
+        }
+      }
+    }
+    for (const r of S.body)
+      if (!r.gone) r.heard = ready(r, S);
+    const how = new Map([...new Set(S.body.map(r => r.head).filter(Boolean))].map(
+        h => [h, manner(S.body.filter(r => r.head === h), h)]));
+    for (const r of S.body) {
+      if (r.gone) continue;
+      const x = r.heard;
+      if (r.line) {
+        add([x.label.replace(/\.$/, '') + '.', ...x.late].join(' '), r.el);
+        continue;
+      }
+      let text = sentence(x, words(S.by) < 4 ? S.by : '', how.get(r.head));
+      if (lacking(r.own, text + x.late.join(' ')).length)
+        text = `${r.label ? r.label + ': ' : ''}${
+            and(r.cells.flatMap(c => lines(c.cell))
+                    .map(t => low(sayCell(t.replace(new RegExp(MARK, 'gu'), '')))))}.`;
+      add([text, ...x.late].join(' '), r.el);
+    }
+    const last = S.rows.at(-1);
+    for (const [k, n] of S.notes)
+      if (!n.said) add(`A note: ${low(sayCell(n.text))}.`, last);
+    const left = [...S.short].filter(([, s]) => !s.said);
+    if (left.length) add(left.map(([k, s]) => `${k} means ${low(sayCell(s.text))}`).join('; ') + '.', last);
+    for (const t of S.loose) add(sayCell(t) + '.', last);
+    // whatever is still unsaid is said now, as it stands: no word of a table is ever lost
+    said.credit = [...S.short].filter(([, s]) => s.said).map(([k]) => k).join(' ');
+    const all = [...new Set(cellsOf(table))]
+                    .flatMap(c => lines(c).map(t => ({t, el: c.closest('tr') || c, w: bag(t)})))
+                    .filter(l => l.w.length);
+    for (let n = 0; n < 40; n++) {
+      const lost = missing(table, said);
+      if (!lost.length) break;
+      let best = null, top = 0;
+      for (const l of all) {
+        const left = [...lost];
+        const k = l.w.filter(w => {
+                       const i = left.indexOf(w);
+                       if (i >= 0) left.splice(i, 1);
+                       return i >= 0;
+                     })
+                      .length /
+            l.w.length;
+        if (k > top) {
+          top = k;
+          best = l;
+        }
+      }
+      if (!best) break;
+      add(sayCell(best.t.replace(new RegExp(`^${MARK}\\s*`, 'u'), '')) + '.', best.el);
+    }
+    return said;
+  }
+
+  // ---- what stands around a text is left out only when the page itself shows what it is. In doubt it is
+  // read: a lost point is worse than a word too many
+  const HEAD = 'h1,h2,h3,h4,h5,h6';
+  const linked = n => [...n.querySelectorAll('a[href]')].reduce((a, x) => a + tidy(x.textContent).length, 0) /
+      (tidy(n.textContent).length || 1);
+  // does a longer text stand to the left or right of r, at the same height?
+  const flanked = r => {
+    const a = r.getBoundingClientRect();
+    return [...r.parentElement.children].some(s => {
+      if (s === r || s.textContent.trim().length < 200 || !seen(s)) return false;
+      const b = s.getBoundingClientRect();
+      return (b.right <= a.left + 4 || b.left >= a.right - 4) &&
+          Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5 * Math.min(a.height, b.height);
+    });
+  };
+  // a box called aside is read when it stands in the text and says something of its own (a note, key points,
+  // a quotation). Not when it stands beside the text, holds links or a form, is only a label, or shows a line
+  // of the text once more
+  function apart(n) {
+    if (n.tagName !== 'ASIDE') return false;
+    const t = tidy(n.innerText), y = getComputedStyle(n);
+    if (y.float !== 'none' || /absolute|fixed|sticky/.test(y.position) ||
+        n.querySelector('form,input,select,textarea') || linked(n) > .4 || words(t) < 2 || LABEL.test(t) ||
+        flanked(n))
+      return true;
+    const q = key((n.querySelector('blockquote') || n).textContent);
+    const all = key((n.parentElement.closest('article,main,[role=main]') || document.body).textContent);
+    return q.length > 20 && all.split(q).length > 2;
+  }
+  // a button whose words belong to the text: a title (in a heading, or it opens and closes a part under it;
+  // read, open or closed), or a word in the middle of a sentence that explains itself on a click
+  const titled = n => n.matches('button,[role=button]') && !n.hasAttribute('aria-haspopup') &&
+      words(n.textContent) > 0 && !LABEL.test(tidy(n.textContent)) &&
+      (!!n.closest(HEAD) || n.hasAttribute('aria-expanded') && n.hasAttribute('aria-controls') ||
+       inline(n) && n.nextSibling?.nodeType === 3 && /^\s*[\p{L}\p{N}.,;:)!?]/u.test(n.nextSibling.data) &&
+           words(n.parentElement.textContent) > words(n.textContent) + 3) &&
+      !n.closest('nav,form,footer,[role=navigation],[role=toolbar],[role=menu],[role=tablist]');
+  const skipped = n => n.matches(SKIP) && !titled(n);
+  // the small link beside a heading that cannot be selected or leads to this same heading ("[edit]", "#")
+  function control(n) {
+    if (!inline(n)) return false;
+    const as = n.matches('a[href]') ? [n] : [...n.querySelectorAll('a[href]')];
+    const t = n.textContent;
+    if (! as.length || words(t) > 4 || words(t) !== as.reduce((k, a) => k + words(a.textContent), 0))
+      return false;
+    const up = n.closest(HEAD);
+    const h = up || (n.previousElementSibling?.matches(HEAD) ? n.previousElementSibling : null);
+    if (!h || h === n || up && tidy(h.textContent).length <= tidy(t).length) return false;
+    return getComputedStyle(n).userSelect === 'none' &&
+        getComputedStyle(h).userSelect !==
+            'none' || as.every(a => a.hash && a.pathname === location.pathname && [
+                          h.id, h.parentElement.id, h.closest('section')?.id
+                        ].includes(a.hash.slice(1)));
+  }
+  const LABEL =
+      /^(shares?|share this( page| article)?|save|print( this page)?|e-?mail|tweet|copy link|download:?|advertis(ement|ing)|sponsor(ed)?( content| message)?|subscribe|learn more|shop now|sign (in|up)|log in|(keep|continue) reading:?|read more|enlarge( image)?|(larger|original) image|back to top|was this (page|article) helpful\??)$/i;
+  // left out: buttons by their whole text; links and list points that a "Download" or "Keep reading"
+  // announces, numbers beside "Shares"; rows of links after a finished sentence; a list of contents whose
+  // lines are headings that are read further down, unless a sentence with a colon leads to it. Under a
+  // heading, after a colon or after an unfinished line, links may be the points of the text; a link and the
+  // text after it in one box of their own stay together
+  const LEADS = /^(download|(keep|continue) reading):?$/i;
+  const SHARES = /^shares?$/i;
+  const CONTENTS =
+      /^((table of |page )?contents|on this page|in this (article|section|topic|guide|page)|jump to|sections|topics|overview)\b.{0,12}$/i;
+  function furniture(bs, first, root) {
+    const small = b => tidy(b.el.textContent).length < 160;
+    const free = b => !b.el.closest('li,p,td,th,dd,dt,blockquote,figcaption,' + HEAD);
+    const contents = b => {
+      if (b.link <= .9 || words(b.text) > 15) return false;
+      const a = b.map[0][0].parentElement.closest('a[href]');
+      if (!a?.hash || a.pathname !== location.pathname) return false;
+      let id = a.hash.slice(1);
+      try {
+        id = decodeURIComponent(id);
+      } catch {
+      }
+      const t = document.getElementById(id) || document.getElementsByName(id)[0];
+      const h = t &&
+          (t.closest(HEAD) || t.querySelector(HEAD) ||
+           (t.nextElementSibling?.matches(HEAD) ? t.nextElementSibling : null));
+      const k = x => key(x).replace(/^\d+/, '');
+      return !!h && root.contains(h) && !h.closest(SKIP) && seen(h) &&
+          !!(b.el.compareDocumentPosition(h) & 4) && k(b.text) !== '' && k(h.textContent).includes(k(b.text));
+    };
+    const kind = bs.map(
+        b => b === first || b.kind !== 'text' ? '' :
+            contents(b)                       ? 'c' :
+            !free(b) ? b.el.closest('li') && (b.link > .9 && words(b.text) < 8 || LABEL.test(b.text)) ? 'i' :
+                                                                                                        '' :
+            LABEL.test(b.text)                                            ? 'l' :
+            !/\p{L}/u.test(b.text) && words(b.text) < 4                   ? 'n' :
+            b.link > .9 && words(b.text) <= 15 && !/[.!?:]$/.test(b.text) ? 'a' :
+                                                                            '');
+    const gone = kind.map(k => k === 'c' || k === 'l');
+    for (let i = 0; i < bs.length; i++) {
+      if (!kind[i]) continue;
+      let j = i, lead = null, share = false;
+      while (kind[j + 1]) j++;
+      const row = [...Array(j - i + 1)].map((_, n) => i + n);
+      const links = row.filter(n => kind[n] === 'a').length;
+      const before = bs[i - 1];
+      const after = bs[j + 1];
+      const ended = !before || before.kind === 'table' ||
+          !before.el.closest(HEAD) && /[.!?]["”’)\]]*$/.test(before.text);
+      const box = after?.kind === 'text' && !after.el.closest(HEAD) && (() => {
+                    let c = bs[j].el;
+                    while (c && !c.contains(after.el)) c = c.parentElement;
+                    return !!c && !(before ? c.contains(before.el) : c === root);
+                  })();
+      for (const n of row) {
+        const b = bs[n];
+        if (kind[n] === 'l') {
+          lead = LEADS.test(b.text) || SHARES.test(b.text) ? b : null;
+          share ||= SHARES.test(b.text);
+        } else if (kind[n] === 'a')
+          gone[n] =
+              !(box && n === j) && (!!lead && LEADS.test(lead.text) || links > 1 && !box && (ended || share));
+        else if (kind[n] === 'i')
+          gone[n] = !!lead && small(lead) && lead.el.contains(b.el);
+      }
+      if (before && /:\s*$/.test(before.text) && !CONTENTS.test(before.text))
+        for (const n of row)
+          if (kind[n] === 'c') gone[n] = false;
+      if (share)
+        for (const r of [row, [...row].reverse()]) {
+          let on = false;
+          for (const n of r) {
+            if (kind[n] !== 'n')
+              on = SHARES.test(bs[n].text);
+            else if (on)
+              gone[n] = true;
+          }
+        }
+      i = j;
+    }
+    return bs.filter((b, n) => !gone[n]);
+  }
+
+  // lists of sources are left out: from their title to the next title of the same rank, when most of what
+  // follows looks like a source. A sentence of plain text among them is read, and so is a table that is none;
+  // a click into the list reads it
+  const SOURCES =
+      /^(\d+\.? )?(\p{L}+ )?(references?|sources|bibliography|works cited|literature( cited)?|citations)( and notes| cited| list)?[.:]?$/iu;
+  const SIGNS_OF = /\b(1[89]|20)\d\d\b|\bdoi\b|https?:|\bwww\.|\bet al\b|\bpmid\b|\bisbn\b/i;
+  const rank = b => +((b.map?.[0]?.[0].parentElement || b.el).closest(HEAD)?.tagName[1] || 0);
+  const source = b => SIGNS_OF.test(b.text) || b.link > .5;
+  function unsourced(bs, first) {
+    let on = false, r = 0;
+    return bs.filter((b, i) => {
+      const k = b.kind === 'text' ? rank(b) : 0;
+      if (on && k && (!r || k <= r)) on = false;
+      if (!on && b !== first && b.kind === 'text' && SOURCES.test(b.text)) {
+        const next = [];
+        for (const x of bs.slice(i + 1, i + 9)) {
+          const q = x.kind === 'text' ? rank(x) : 0;
+          if (q && (!k || q <= k)) break;
+          if (!q) next.push(x);
+        }
+        if (next.length && next.filter(source).length * 2 > next.length) {
+          on = true;
+          r = k;
+          return false;
+        }
+      }
+      if (!on) return true;
+      if (b.kind === 'table')
+        return [...b.el.rows].filter(x => SIGNS_OF.test(x.textContent)).length * 2 < b.el.rows.length;
+      return !k && !source(b) && !b.el.closest('li') && words(b.text) > 14;
+    });
+  }
+  // the number of a source in a sentence, "[12]" or "(1, 2)": a link into this page that holds only digits;
+  // without a link only one number in square brackets after a word (two may be a range of values)
+  function uncited(text, map) {
+    const src = i => {
+      const a = map[i]?.[0].parentElement?.closest('a[href*="#"]');
+      return !!a && a.pathname === location.pathname &&
+          /^[[(]?\d+[a-z]?(\s?[,–-]\s?\d+)*[\])]?$/.test(a.textContent.trim());
+    };
+    for (const m of [...text.matchAll(/ ?[[(]\d{1,3}[a-z]?(?:\s?[,;–-]\s?\d{1,3}[a-z]?)*[\])]/g)]
+             .reverse()) {
+      const d = [...m[0].matchAll(/\d+/g)].map(x => m.index + x.index);
+      if (d.every(src) || d.length > 2 && d.filter(src).length * 2 >= d.length ||
+          /^ ?\[\d+\]$/.test(m[0]) && /[\p{L}][.,;:)”"’]?$/u.test(text.slice(0, m.index))) {
+        text = text.slice(0, m.index) + text.slice(m.index + m[0].length);
+        map.splice(m.index, m[0].length);
+      }
+    }
+    return text;
+  }
+
+  // ---- paragraphs: the text nodes of each, whatever inline marks other extensions put into them
+  function blocks(root, start) {
+    const out = [];
+    let run = [];
+    const flush = el => {
+      if (run.length) {
+        const b = build(run, el);
+        if (b.text) out.push(b);
+      }
+      run = [];
+    };
+    const walk = el => {
+      let br = 0;
+      for (const n of el.childNodes) {
+        if (n.nodeType === 3) {
+          if (n.data.trim()) br = 0;
+          run.push(n);
+          continue;
+        }
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'BR') {
+          run.push(' ');
+          if (++br > 1) flush(el);
+          continue;
+        }
+        if ((skipped(n) || control(n) || apart(n)) && !(start && n.contains(start)) || !seen(n)) continue;
+        br = 0;
+        if (n.tagName === 'TABLE' && isData(n)) {
+          flush(el);
+          out.push({kind: 'table', el: n, text: tidy(n.innerText)});
+          continue;
+        }
+        if (inline(n) && !n.querySelector('p,div,ul,ol,table,h1,h2,h3,h4')) {
+          walkInline(n);
+          continue;
+        }
+        flush(el);
+        walk(n);
+        flush(n);
+      }
+    };
+    const walkInline = el => {
+      const own = el.tagName === 'LI' || !inline(el);
+      if (own) run.push(' ');
+      for (const n of el.childNodes)
+        n.nodeType === 3 ? run.push(n) :
+                           n.nodeType === 1 &&
+                (n.tagName === 'BR' ? run.push(' ') : !skipped(n) && !control(n) && seen(n) && walkInline(n));
+      if (own) run.push(' ');
+    };  // a box of its own inside a line: a space on both sides
+    if (root.tagName === 'TABLE' && isData(root))
+      return [{kind: 'table', el: root, text: tidy(root.innerText)}];
+    walk(root);
+    flush(root);
+    return out;
+  }
+  function build(run, el) {
+    let text = '';
+    const map = [];
+    let link = 0;
+    for (const n of run) {
+      const s = n === ' ' ? ' ' : n.data;
+      const inLink = n !== ' ' && n.parentElement?.closest('a[href]');
+      if (n !== ' ' && /^\s*[-−–]?\d+\s*$/.test(s) && !inLink && high(n.parentElement) &&
+          /\d$/.test(text)) {
+        if (/^\s*\d{1,2}\s*$/.test(s) && !BASE.test(text)) continue;
+        text += '^';
+        map.push([n, 0]);
+      }
+      for (let i = 0; i < s.length; i++) {
+        const sp = /[\s\u00a0\u200b]/.test(s[i]);
+        if (sp && (!text || text.endsWith(' '))) continue;
+        text += sp ? ' ' : s[i];
+        map.push(n === ' ' ? map.at(-1) : [n, i]);
+        if (inLink && !sp) link++;
+      }
+    }
+    if (text.endsWith(' ')) {
+      text = text.slice(0, -1);
+      map.pop();
+    }
+    if (!el.closest('td,th')) text = uncited(text, map);
+    return {kind: 'text', el, text, map, link: text ? link / text.replace(/ /g, '').length : 0};
+  }
+  const SHORT = /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|Prof|St|vs|Fig|No|approx|etc|al|eg|ie|e\.g|i\.e|cf|U\.S)\.\s*$/i;
+  const PLACE = /(?:^|[\s(,;])(?:pp?|[Vv]ols?|ch|chap|Figs|Eqs?|Nos|trans|Jr|Sr|spp?)\.\s*$/;
+  const FIRST = /^\s*(?:\p{L}|\d{1,3}|[ivx]{1,4})[.)]\s*$/u;
+  const INITIAL = /(?:^|[\s(\["“])(?:\p{Lu}\.|(\p{Lu}\p{Ll}+))\s+\p{Lu}\.\s*$/u;
+  const OPENS =
+      /^\s*[“"‘(]?(?:The|An?|In|Its?|This|That|These|Those|They|There|He|She|We|You|If|When|While|What|How|Why|Who|However|But|And|Or|So|For|As|At|On|To|By|From|With|Because|Although|After|Before|Since|During|Some|Most|Many|Both|Each|All|Other|One|Two|No|Not|Patients|Treatment|Symptoms|Diagnosis)\b/;
+  const cutter = new Intl.Segmenter('en', {granularity: 'sentence'});
+  // "George W." is a name with its initial, "Vitamin K." is not: a word that the page also writes in small
+  // letters is no name
+  let small = null;
+  const named = raw => {
+    const m = raw.match(INITIAL);
+    if (!m) return false;
+    if (!m[1]) return true;
+    small ||= new Set(document.body.textContent.match(/(?<!\p{L})\p{Ll}{2,}(?!\p{L})/gu));
+    return !small.has(m[1].toLowerCase());
+  };
+  function sentences(b) {
+    const out = [];
+    for (const {segment, index} of cutter.segment(b.text)) {
+      const p = out.at(-1);
+      if (p &&
+          (SHORT.test(p.raw) || PLACE.test(p.raw) && /^\s*[\d(]/.test(segment) ||
+           !p.at && FIRST.test(p.raw) ||
+           named(p.raw) && /^\s*\p{Lu}/u.test(segment) && !OPENS.test(segment) ||
+           /^\s*\p{Lu}\.\s*$/u.test(segment) && /(?:^|[\s(])\p{Lu}\.\s*$/u.test(p.raw) ||
+           /^\s*[\p{Ll}(]/u.test(segment) && !/[.!?:]\s*$/.test(p.raw) || words(segment) === 0))
+        p.raw += segment;
+      else
+        out.push({raw: segment, at: index});
+    }
+    return out
+        .map(s => {
+          const a = s.at, z = a + s.raw.trimEnd().length - 1, r = new Range();
+          r.setStart(...b.map[a]);
+          r.setEnd(b.map[z][0], b.map[z][1] + 1);
+          const text = tidy(inFull(say(unmark(s.raw)))), raw = s.raw.trim();
+          return {text, raw, range: r, spots: spots(text, raw, b.map.slice(a, z + 1))};
+        })
+        .filter(s => words(s.text));
+  }
+
+  // ---- how far the reading goes: the column, scroll area or article the click is in
+  function region(el) {
+    let r = el;
+    while (r.parentElement && r !== document.body) {
+      if (r.matches('article,main,[role=main],[role=article],dialog,[role=dialog]')) break;
+      if (/(auto|scroll)/.test(getComputedStyle(r).overflowY) && r.scrollHeight > r.clientHeight + 8) break;
+      if (flanked(r)) break;
+      r = r.parentElement;
+    }
+    return r;
+  }
+  // links, credits and tag rows after the last paragraph are no part of the text
+  function trim(bs, keep = 0) {  // keep: what stood above a list of sources is no end of the page
+    const linky = b => b.kind === 'text' && b.link > .9 && words(b.text) <= 15;
+    const heading = b => /^H[1-6]$/.test(b.el.tagName) ||
+        (b.kind === 'text' && b.map.length && getComputedStyle(b.map[0][0].parentElement).fontWeight >= 600 &&
+         !/[.!?:]$/.test(b.text));
+    let junk = false;
+    while (bs.length > keep) {
+      const b = bs.at(-1);
+      if (RIGHTS.test(b.text) && words(b.text) < 40 || linky(b))
+        junk = true;
+      else if (!(heading(b) ||
+                 junk && b.kind === 'text' && b.el.tagName !== 'LI' && words(b.text) < 8 &&
+                     !/[.!?:]$/.test(b.text)))
+        break;
+      bs.pop();
+    }
+    return bs;
+  }
+  const blockAt = el => {
+    const t = el.closest('table');
+    if (t && isData(t)) return t;
+    while (el.parentElement && inline(el)) el = el.parentElement;
+    return el;
+  };
+  const top = () => {
+    const all = [...document.querySelectorAll('article,main,[role=main]')].filter(seen);
+    let best = all.sort((a, b) => b.innerText.length - a.innerText.length)[0];
+    if (best) return best;
+    // no main text is marked: the column that holds the most running text (one long line in a footer is none)
+    const ps = [...document.querySelectorAll('p')].filter(seen);
+    const at = new Map();
+    const sum = new Map();
+    for (const p of ps) {
+      if (p.closest('nav,footer,aside,[role=navigation],[role=contentinfo]')) continue;
+      const own =
+          words(p.innerText) - [...p.querySelectorAll('a')].reduce((n, a) => n + words(a.innerText), 0);
+      if (own < 8) continue;
+      const up = p.parentElement;
+      if (!at.has(up)) at.set(up, region(up));
+      sum.set(at.get(up), (sum.get(at.get(up)) || 0) + own);
+    }
+    const most = [...sum].sort((a, b) => b[1] - a[1])[0];
+    if (most) return most[0];
+    const p = ps.sort((a, b) => b.textContent.length - a.textContent.length)[0];
+    return p ? region(p) : document.body;
+  };
+
+  function inRow({text, el}) {
+    let raw = '';
+    const map = [];
+    for (const b of blocks(el, el))
+      if (b.map) {
+        if (raw) {
+          raw += ' ';
+          map.push(null);
+        }
+        raw += b.text;
+        map.push(...b.map);
+      }
+    return spots(text, raw, map);
+  }
+
+  // everything that will be said from this element on: [{ text, range }], with the problems found by the
+  // checks
+  function from(el, {whole = false, title = false, all = false} = {}) {
+    small = null;
+    const root = whole ? el : region(el);
+    let bs = blocks(root, el);
+    const i = whole ?
+        0 :
+        bs.findIndex(b => b.el === el || el.contains(b.el) || (b.map && el.contains(b.map[0][0])));
+    bs = bs.slice(Math.max(0, i));
+    if (title) {
+      const p = bs.findIndex(b => b.kind === 'text' && words(b.text) > 19);
+      const h = bs.slice(0, p + 1).findLastIndex(b => b.map?.[0][0].parentElement.closest('h1'));
+      bs = bs.slice(Math.max(0, h));
+      if (!root.querySelector('h1')) {
+        const t = [...document.querySelectorAll('h1')]
+                      .filter(x => seen(x) && words(x.innerText) && x.compareDocumentPosition(root) & 4)
+                      .at(-1);
+        if (t) bs.unshift(...blocks(t, t));
+      }
+    }
+    if (!all) {
+      const first = whole ? null : bs[0];
+      const f = furniture(bs, first, root);
+      const u = unsourced(f, first);
+      const left = new Set(u);
+      let keep = 0, n = 0;
+      for (const b of f) left.has(b) ? n++ : keep = n;
+      bs = trim(u, keep);
+    }
+    const said = [], problems = [];
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i];
+      if (b.kind === 'text') {
+        const k = b.text.match(/^\s*([*†‡§¶]+)\s*\S/u)?.[1];
+        const ss = sentences(b).map((s, k) => ({...s, para: !k}));
+        const at = k ? said.findIndex(
+                           s => !s.table && !s.note && s.raw &&
+                               new RegExp(`\\S${esc(k)}(?![\\p{L}\\p{N}*†‡§¶])`, 'u').test(s.raw)) :
+                       -1;
+        if (at < 0 || !ss.length) {
+          said.push(...ss);
+          continue;
+        }
+        ss.forEach((s, n) => {
+          s.note = true;
+          s.para = false;
+          if (!n) {
+            s.text = 'A note on this: ' + s.text;
+            s.spots = [null, null, null, null, ...s.spots];
+          }
+        });
+        said.splice(at + 1, 0, ...ss);
+        continue;
+      }
+      const after = [];
+      while (bs[i + 1]?.kind === 'text' && after.length < 8 && belongs(plainly(bs[i + 1].el), b.el))
+        after.push(plainly(bs[++i].el));
+      const t = tellTable(b.el, after), lost = missing(b.el, t);
+      if (lost.length) problems.push({table: b.text.slice(0, 60), lost});
+      said.push(...t.map((s, k) => {
+        const range = new Range();
+        range.selectNodeContents(s.el);
+        return {text: s.text, range, table: true, para: !k, spots: inRow(s)};
+      }));
+    }
+    return {said, problems, root};
+  }
+  function selection() {
+    const s = getSelection();
+    if (!s.rangeCount || s.isCollapsed) return null;
+    const r = s.getRangeAt(0);
+    const root = r.commonAncestorContainer.nodeType === 1 ? r.commonAncestorContainer :
+                                                            r.commonAncestorContainer.parentElement;
+    const table = root.closest('table');
+    if (table && isData(table)) return from(table);
+    const said = [];
+    for (const b of blocks(root, root)) {
+      if (b.kind === 'table') {
+        if (r.intersectsNode(b.el)) said.push(...from(b.el).said);
+        continue;
+      }
+      const k =
+          b.map.map(([n, i]) => r.comparePoint(n, i) === 0 && !(n === r.endContainer && i >= r.endOffset));
+      const a = k.indexOf(true);
+      const z = k.lastIndexOf(true);
+      if (a < 0) continue;
+      said.push(...sentences({...b, text: b.text.slice(a, z + 1), map: b.map.slice(a, z + 1)})
+                    .map((s, j) => ({...s, para: !j})));
+    }
+    return {said, problems: [], root};
+  }
+  return {shape, from, selection, blockAt, top, region, tellTable, missing, isData, words, say, pair};
+})();

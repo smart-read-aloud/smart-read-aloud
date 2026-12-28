@@ -1,0 +1,59 @@
+# Builds the download from the files in this repository, tries it on a Mac, on Windows and on Linux the way
+# somebody new does (try.mjs), and releases it when that was asked for and the Mac is fine.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release it, too
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cd extension && zip -X -q -9 -r ../smart-read-aloud.zip .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zip
+          path: smart-read-aloud.zip
+  try:
+    needs: zip
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os != 'macos-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: zip
+      - run: npm install --no-save playwright-core@1.66.1
+      - run: node .github/try.mjs smart-read-aloud.zip pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
+  release:
+    if: inputs.release
+    needs: try
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: zip
+      - run: |
+          version=$(node -p "require('./extension/manifest.json').version")
+          gh release create "v$version" smart-read-aloud.zip --title "$version" --notes "Download smart-read-aloud.zip, then follow the steps on the front page."

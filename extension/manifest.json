@@ -1,0 +1,72 @@
+{
+  "manifest_version": 3,
+  "name": "Smart Read Aloud",
+  "version": "1.0.0",
+  "minimum_chrome_version": "123",
+  "description": "Reads web pages out loud. It reads tables like an actual human.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "offscreen",
+    "contextMenus"
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Read aloud",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "toggle": {
+      "suggested_key": {
+        "default": "Alt+P"
+      },
+      "description": "Start or stop reading"
+    },
+    "back": {
+      "suggested_key": {
+        "default": "Alt+Comma"
+      },
+      "description": "Previous sentence"
+    },
+    "next": {
+      "suggested_key": {
+        "default": "Alt+Period"
+      },
+      "description": "Next sentence"
+    },
+    "_execute_action": {}
+  },
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://www.gstatic.com"
+  },
+  "mime_types_handler": {
+    "application/pdf": {
+      "handler_url": "pdf.html",
+      "can_embed": false,
+      "enabled": false
+    }
+  },
+  "homepage_url": "https://github.com/smart-read-aloud/smart-read-aloud"
+}
