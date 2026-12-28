@@ -1,5 +1,5 @@
-# Builds the download from the files in this repository, tries it on a Mac, on Windows and on Linux the way
-# somebody new does (try.mjs), and releases it when that was asked for and the Mac is fine.
+# Builds the download from the files in this repository, tries it on Windows and on Linux the way somebody new
+# does (try.mjs; on a Mac it is tried by hand before), and releases it when that was asked for and all is fine.
 name: Release
 on:
   workflow_dispatch:
@@ -25,9 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

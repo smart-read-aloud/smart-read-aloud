@@ -30,6 +30,6 @@ Google then gets the text it reads.
 
 ## What doesn't work
 
-Tables that are images, and languages other than English. I've also only tried using it on a Mac, so probably won't work on non-Macs.
+Tables that are images, and languages other than English. I only use it on a Mac, but it also worked in a test on Windows and Linux.
 
 Found a bug or have an idea? [Tell me here](https://github.com/smart-read-aloud/smart-read-aloud/issues).
