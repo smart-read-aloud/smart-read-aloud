@@ -1,3 +1,5 @@
+The parts in this folder were made by others. Each keeps its own license, below or beside its files.
+
 SoundSwallower 0.6.3 (github.com/ReadAlongs/SoundSwallower): finds each spoken word in the sound.
 One change of ours: the import of blob-polyfill is taken out, Chrome has it built in.
 
