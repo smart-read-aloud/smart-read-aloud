@@ -95,6 +95,7 @@ const site = http.createServer((_, answer) => {
 await new Promise(ok => site.listen(0, '127.0.0.1', ok));
 const chrome = spawn(program, [
   '--headless=new', '--mute-audio', '--no-first-run', '--no-default-browser-check',
+  '--disable-features=HardwareMediaKeyHandling',  // the play key stays with whoever sits at this computer
   '--user-data-dir=' + path.join(downloads, 'profile'), '--window-size=1100,800',
   '--remote-debugging-pipe', '--remote-debugging-port=0', '--enable-unsafe-extension-debugging',
   '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',  // no internet
@@ -163,6 +164,7 @@ try {
       if (now.sentence) sentences.add(now.sentence.replace(/\s+/g, ' ').trim());
       last = Date.now();
       done = now.say === 'Finished';
+      if (now.say === 'Paused') break;  // nobody here pressed pause
     }
     return {spoke, first, late, done, sentences: [...sentences], took: Date.now() - from - first};
   }
