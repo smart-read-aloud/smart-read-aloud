@@ -25,7 +25,16 @@ globalThis.ReadAloudText ||= (() => {
     [/(^|[\s(\[“"—–-])(?:e\.\s?g\.|eg\b\.?),?/g, '$1for example,'],
     [/(^|[\s(\[“"—–-])(?:i\.\s?e\.|ie\b\.?),?/g, '$1that is,'],
     [/(^|[\s(\[])E\.\s?g\.,?/g, '$1For example,'], [/(^|[\s(\[])I\.\s?e\.,?/g, '$1That is,'],
-    [/\bvs\b\.?/g, 'versus'], [/(^|\s)w\/o(?=\s)/g, '$1without'], [/(^|\s)w\/(?=\s|\p{L}{2})/gu, '$1with ']
+    [/\bvs\b\.?/g, 'versus'], [/(^|\s)w\/o(?=\s)/g, '$1without'], [/(^|\s)w\/(?=\s|\p{L}{2})/gu, '$1with '],
+    // chromosomes as a doctor says them: 45,X is "45 X" and 47,XY,+21 is "47 X Y, plus 21"; a comma right
+    // between a number and a letter was heard as "45 point X" and "46 comma X Y"
+    [
+      /(?<![\p{L}\d.,])(\d\d),([XY]{1,6}|X[0O])(?![\p{L}\d])((?:,\s?[+−–-]\s?\d{1,2}(?!\d))*)(,(?=[\p{L}\d]))?/gu,
+      (_, n, s, more, end) => `${n} ${[...s].join(' ')}${
+          more.replace(
+              /,\s?([+−–-])\s?/g, (_, c) => c === '+' ? ', plus ' : ', minus ')}${end ? ', ' : ''}`
+    ],
+    [/(\d\d(?: [XY0O])+)\s?\/\s?(?=\d\d [XY]\b)/g, '$1, '], [/(\d),(?=\p{L})/gu, '$1, ']
   ];
   // a voice drops and hurries inside parentheses: it gets commas instead; the words stay the same. f(x),
   // Ca(OH)2 and list marks such as a) are left alone
