@@ -4,7 +4,8 @@ globalThis.ReadAloudText ||= (() => {
   const SKIP =
       'script,style,noscript,template,svg,canvas,video,audio,iframe,object,button,input,select,textarea,nav,footer,[role=navigation],[role=toolbar],[role=menu],[role=menubar],[role=tablist],[role=button],[role=contentinfo],[role=search],[aria-hidden=true],[hidden],sup:has(>a[href^="#"]),read-aloud-bar';
   const RIGHTS = /©|\(c\) ?\d{4}|\bcopyright\b|all rights reserved/i;
-  const words = t => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) || []).length;
+  const words = t =>
+      (t.replace(/ than or equal to /g, ' than ').match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) || []).length;
   const inline = el =>
       el.dataset?.bit !== undefined || /^(inline|contents|ruby)/.test(getComputedStyle(el).display);
   const seen = el => getComputedStyle(el).display === 'contents' ||
@@ -12,13 +13,15 @@ globalThis.ReadAloudText ||= (() => {
           !(el.offsetWidth <= 1 && el.offsetHeight <= 1 && !inline(el));
   const tidy = t => t.replace(/[\s\u00a0\u200b]+/g, ' ').trim();
 
-  // ---- symbols a voice would skip or misread
+  // ---- symbols a voice would skip or misread. The four signs of comparison are said by their names, as they
+  // are read off a page: "less than or equal to 5", never "at most 5"
   const SAY = [
     [/[↑⬆⇑]{2,}\uFE0F?\s*/g, 'greatly increased '],
     [/[↓⬇⇓]{2,}\uFE0F?\s*/g, 'greatly decreased '], [/[↑⬆⇑]\uFE0F?\s*/g, 'increased '],
     [/[↓⬇⇓]\uFE0F?\s*/g, 'decreased '], [/\s*(→|⟶|➔)\s*/g, ' leads to '],
-    [/\s*≥\s*/g, ' at least '], [/\s*≤\s*/g, ' at most '], [/\s*±\s*/g, ' plus or minus '],
-    [/^[•▪◦●■]\s*/, '']
+    [/\s*(?:[≥⩾≧]|(?<![-=<>])>=(?![=>]))\s*/g, ' greater than or equal to '],
+    [/\s*(?:[≤⩽≦]|(?<![-=<>])<=(?![=>]))\s*/g, ' less than or equal to '],
+    [/\s*±\s*/g, ' plus or minus '], [/^[•▪◦●■]\s*/, '']
   ];
   // short forms are spoken in full, as a person reads them; capitals stay (IE is infective endocarditis)
   const FULL = [
@@ -89,7 +92,6 @@ globalThis.ReadAloudText ||= (() => {
   const UNITS = [
     [/(\d)\s?hrs?\b\.?/g, '$1 hours'], [/(\d)\s?wks?\b\.?/g, '$1 weeks'], [/(\d)\s?yrs?\b\.?/g, '$1 years'],
     [/(\d)\s?x(?=\s|$)/g, '$1 times'], [/(\d)\^([-−–]?\d+)/g, '$1 to the power of $2'],
-    [/\bat at least (\S+ (?:weeks|months|years|days|hours))/g, 'at $1 or more'],
     [/([\p{Ll}\d%]\)?) (AND|OR) (?=[\p{L}\d(<>≥≤])/gu, (_, a, b) => `${a} ${b.toLowerCase()} `]
   ];
   const say = t => tidy(level([...SAY, ...FULL].reduce((s, [a, b]) => s.replace(a, b), t)));
@@ -99,6 +101,13 @@ globalThis.ReadAloudText ||= (() => {
   // which word of the page belongs to each spoken word: equal words meet; what lies between two meeting
   // points shares the page's words there; -1: only in the spoken text
   const key = t => t.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const SIGNED = [
+    [/^[“"'‘(\[]*(?:[≥⩾≧]|>=)/, 'greater than or equal to'],
+    [/^[“"'‘(\[]*(?:[≤⩽≦]|<=)/, 'less than or equal to'], [/^[“"'‘(\[]*>/, 'greater than'],
+    [/^[“"'‘(\[]*</, 'less than'], [/^[“"'‘(\[]*±/, 'plus or minus'],
+    [/^[“"'‘(\[]*[↑⬆⇑]/, 'increased'], [/^[“"'‘(\[]*[↓⬇⇓]/, 'decreased']
+  ].map(([r, t]) => [r, t.split(' ')]);  // a sign that stands right before its number on the page: the words
+                                         // said for it belong to that number
   function pair(page, spoken) {
     const a = page.map(key);
     const b = spoken.map(key);
@@ -125,6 +134,13 @@ globalThis.ReadAloudText ||= (() => {
       else
         j++;
     gap(n, m);
+    for (let j = 0; j < m; j++)
+      for (const [sign, said] of SIGNED)
+        if (said.every((w, x) => b[j + x] === w && out[j + x] < 0)) {
+          const k = out[j + said.length];
+          if (k >= 0 && sign.test(page[k])) out.fill(k, j, j + said.length);
+          break;
+        }
     return out;
   }
   // for each spoken word its place on the page: [node, from, node, to, the word there] or null
@@ -189,7 +205,7 @@ globalThis.ReadAloudText ||= (() => {
               /(\p{L}[\p{L})]|\))(?<!(?<!\p{L})\p{Lu}+(?=\s*\/\s*\p{Lu}+(?!\p{L})))\s*\/\s*(?=\p{L}\p{L}|\()(?!(?:[dmµμu]?[Ll]|k?g|min|hrs?|hours?|days?|wks?|weeks?|months?|yrs?|years?|m[23²³]|mm[23²³]?|cm|hpf|sec|[mµμn]?mol|kcal|second|minute|person|capita)(?![\p{L}]))/gu,
               '$1 or ')
           .replace(/\s*<\s*/g, ' less than ')
-          .replace(/\s*>\s*/g, ' more than ')
+          .replace(/\s*>\s*/g, ' greater than ')
           .replace(/[✓✔]/g, 'yes')
           .replace(/[✗✘]/g, 'no')
           .replace(/[.;,:]$/, '')
@@ -1127,7 +1143,7 @@ globalThis.ReadAloudText ||= (() => {
   const quality = t => words(t) < 4 && QUAL.test(t);
   const thing = t => !LOOSE.test(t) && !quality(t) && !number(t);
   const COUNTED =
-      /^(?:less than|more than|at least|at most|about|approximately|up to|plus or minus)? ?[-−–]?[\d.,]+/;
+      /^(?:(?:less|more|greater) than(?: or equal to)?|at least|at most|about|approximately|up to|plus or minus)? ?[-−–]?[\d.,]+/;
   // the sentence without its subject ("the dose is 81"), or '' when it is not certain. name: as the page
   // writes it; said: the same with what a footnote adds
   function natural(name, said, ps) {
@@ -1147,9 +1163,10 @@ globalThis.ReadAloudText ||= (() => {
         measured &&
             all.some(
                 t => /%|\p{L}/u.test(t.replace(
-                    /\b(?:less|more|than|at|least|most|about|approximately|to|plus|or|minus|n\/?[ar])\b/gi,
+                    /\b(?:less|more|greater|equal|than|at|least|most|about|approximately|to|plus|or|minus|n\/?[ar])\b/gi,
                     ''))) ||
-        / (?:and|or) |\//.test(m) && !MANY.has(w) || /\d$|\b[IVX]+$/.test(m) && !BE.has(w))
+        / (?:and|or) |\//.test(m.replace(/ than or equal to /g, ' than ')) && !MANY.has(w) ||
+        /\d$|\b[IVX]+$/.test(m) && !BE.has(w))
       return '';
     if (all.some(
             t => clause(t) || ORDER.test(t) || SIGNS.test(t) || /[.:;?](\s|$)/.test(t) || words(t) > 24 ||
