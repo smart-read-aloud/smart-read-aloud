@@ -76,8 +76,8 @@ else
       document.documentElement.append(box);
       tint();
       ui('#play').onclick = () => toggle();
-      ui('#back').onclick = () => jump(at - 1);
-      ui('#next').onclick = () => jump(at + 1);
+      ui('#back').onclick = () => step(-1);
+      ui('#next').onclick = () => step(1);
       ui('#close').onclick = close;
       ui('#settings').onclick = () => send({type: 'settings'});
       ui('.say').onclick = () => ui('.say').classList.contains('fix') && send({type: 'settings'});
@@ -246,6 +246,12 @@ else
       id = Math.max(0, Math.min(id, S.length - 1));
       state === 'stopped' || state === 'error' ? again(id) : order({what: 'jump', value: id}, at = id);
     };  // at once, so that two quick presses are two sentences
+    // back and next: while it is paused only the mark moves, and play starts from there
+    const step = d => {
+      if (state !== 'paused') return jump(at + d);
+      mark(Math.max(0, Math.min(at + d, S.length - 1)));
+      send({type: 'do', what: 'move', value: at});
+    };
     function toggle() {
       if (state === 'pick')
         return read(here?.isConnected ? T.from(here) : T.from(T.top(), {whole: true, title: true}));
@@ -494,7 +500,7 @@ else
         why = m.why;
         return named();
       }
-      if (m.type === 'step') return jump(at + m.by);
+      if (m.type === 'step') return step(m.by);
       if (m.type === 'state') {
         state = m.state;
         draw(m.why);

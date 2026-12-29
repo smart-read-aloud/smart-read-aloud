@@ -189,7 +189,7 @@ globalThis.ReadAloudText ||= (() => {
                   .replace(/(?<!\p{L})([ACGTU])\s*>\s*([ACGTU])(?!\p{L})/gu, '$1 to $2')
                   .replace(/(\d)\((?=\.?\d[\d.,]*\s?%?\))/g, '$1 (')
                   .replace(
-                      /(\bet al\.?,?|\b(?:19|20)\d\d\)?|(?<!\b(?:range|iqr|ci|interval|median|mean|sd|scale|score|from|between|years?|ages?|aged))[\p{L})])([*†‡§¶]*)\s*\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\](?=$|[\s.,;:)])/giu,
+                      /(\bet al\.?,?|\b(?:19|20)\d\d\)?|(?<!\b(?:range|iqr|ci|interval|median|mean|sd|scale|score|from|between|years?|ages?|aged))[\p{L})])((?:[*†‡§¶]|‹\w{1,2}›)*)\s*\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\](?=$|[\s.,;:)])/giu,
                       '$1$2, reference $3')
                   .replace(
                       /\b(N)o\.(?=\s*(?:of\b|\(|,|$))|\b(n)o\.(?=\s*of\b)/g,
@@ -376,7 +376,8 @@ globalThis.ReadAloudText ||= (() => {
     };
     walk(cell);
     flush();
-    return out.length === 2 && !out[0].sub.length && !/\d|:$/.test(out[0].text) && number(out[1].text) ?
+    return out.length === 2 && !out.some(p => p.li) && !out[0].sub.length && !/\d|:$/.test(out[0].text) &&
+            number(out[1].text) ?
         [{text: `${out[0].text} ${out[1].text}`, sub: out[1].sub}] :
         out;  // Male<br>31 is one point
   }
@@ -629,35 +630,45 @@ globalThis.ReadAloudText ||= (() => {
     let i = 0;
     let headOpen = true;
     asides = new Set();
+    written = new Map();
     let lone = column(table, {rows, out, cols});
     const nameOf = t => {
       const n = sayCell(t);
-      if (/\([^()]*\)\s*$/.test(t)) asides.add(n);
+      written.set(n, t);
+      if (/\([^()]*\)\s*$/.test(unmarked(t).trim())) asides.add(n).add(unmarked(n));
       return n;
     };
     plus = out.flat().some(c => c.cell && /^\++$/.test(text(c.cell)));
     const all = rows.map(r => r.innerText).join(' ');
-    const foot =
-        t => {  // "*may be absent", "SBP = systolic blood pressure; ...": true when the line is one of these
-          const marks = t.split(new RegExp(`(?=(?:^|\\s)${MARK}\\s*\\S)`, 'u'));
-          const rest = [];
-          for (const m of marks) {
-            const k = tidy(m).match(new RegExp(`^(${MARK})[\\s:.)]*(.+)$`, 'u'));
-            k ? notes.set(k[1], {text: k[2].replace(/[.;,]+$/, '')}) : m.trim() && rest.push(m);
-          }
-          const left =
-              rest.join(' ').split(/;|\.(?=\s|$)|,(?=[^,;=]+=)/).map(tidy).filter(Boolean).filter(p => {
-                const k = p.match(/^([^=]{1,20}?)\s*=\s*([^=]+)$/);
-                if (!k || /^\d/.test(k[1]) || words(k[1]) > 3) return true;
-                short.set(tidy(k[1]), {text: k[2]});
-                return false;
-              });
-          const did = marks.length > rest.length ||
-              left.length <
-                  rest.join(' ').split(/;|\.(?=\s|$)|,(?=[^,;=]+=)/).map(tidy).filter(Boolean).length;
-          if (did) loose.push(...left);
-          return did;
-        };
+    const foot = t => {  // "*may be absent", "SBP = systolic blood pressure; ...": true when the line is one
+                         // of these
+      const marks = t.split(new RegExp(`(?=(?:^|\\s)${MARK}\\s*\\S)`, 'u'));
+      const rest = [];
+      for (const m of marks) {
+        const k = tidy(m).match(new RegExp(`^(${MARK})[\\s:.)]*(?:[–—-]\\s+)?(.+)$`, 'u'));
+        if (!k) {
+          if (m.trim()) rest.push(m);
+          continue;
+        }
+        const pairs =
+            k[2].replace(/[.;,]+$/, '').split(/;\s*/).map(x => x.match(/^([^:=]{1,20}?)\s*[:=]\s*(\S.*)$/));
+        if (pairs.length > 1 && pairs.every(Boolean) &&
+            pairs.filter(x => all.includes(x[1])).length * 2 >= pairs.length)
+          for (const x of pairs) short.set(tidy(x[1]), {text: x[2]});
+        else
+          notes.set(k[1], {text: k[2].replace(/[.;,]+$/, '')});
+      }  // "*RC: radiocapitellar; MVA: motor vehicle accidents": the mark leads to a list of short forms
+      const left = rest.join(' ').split(/;|\.(?=\s|$)|,(?=[^,;=]+=)/).map(tidy).filter(Boolean).filter(p => {
+        const k = p.match(/^([^=]{1,20}?)\s*=\s*([^=]+)$/);
+        if (!k || /^\d/.test(k[1]) || words(k[1]) > 3 || isFigure(k[1], k[2])) return true;
+        short.set(tidy(k[1]), {text: k[2]});
+        return false;
+      });
+      const did = marks.length > rest.length ||
+          left.length < rest.join(' ').split(/;|\.(?=\s|$)|,(?=[^,;=]+=)/).map(tidy).filter(Boolean).length;
+      if (did) loose.push(...left);
+      return did;
+    };
     const firsts = out.map(r => r[0]?.cell && new Set(r.map(c => c.cell)).size > 1 ? !!text(r[0].cell) : null)
                        .filter(x => x !== null);
     const gaps =
@@ -837,6 +848,7 @@ globalThis.ReadAloudText ||= (() => {
       rows,
       one: !!lone,
       told: new Set(),
+      noted: new Set(),
       title,
       titleEl,
       by: (head?.[0] || '').replace(new RegExp(MARK, 'gu'), ''),
@@ -847,14 +859,20 @@ globalThis.ReadAloudText ||= (() => {
       loose: [...new Set(loose)]
     };
   }
-  // is a line after a table its footnote or its list of short forms?
-  const belongs = (t, table) => {
+  // is a line after a table its footnote or its list of short forms? Not when the table has a note for this
+  // mark itself, or when a text between them (between) carries the mark: then it is the note of that text
+  const isFigure = (k, v) => FIGURES.has(k.trim().toLowerCase()) && /^[<>≤≥=\s]*[-−–]?[\d.]/.test(v);
+  const belongs = (t, table, between = '') => {
     const all = plainly(table), k = t.match(new RegExp(`^\\s*(${MARK})`, 'u'));
-    if (k) return all.includes(k[1]);
-    const s = [...t.matchAll(/(?:^|[;,.]\s*)([^=;,.]{1,20}?)\s*=\s*[^=;]+/g)];
-    return s.length > 0 && s.some(m => all.includes(tidy(m[1]))) && words(t) < 120;
+    if (k)
+      return all.includes(k[1]) &&
+          !lines(table).some(
+              l => new RegExp(`^${esc(k[1])}\\s*[\\p{L}\\d(<>≥≤“"]`, 'u').test(l) && words(l) > 1) &&
+          !new RegExp(`\\S${esc(k[1])}(?![\\p{L}\\p{N}*†‡§¶])`, 'u').test(between);
+    const s = [...t.matchAll(/(?:^|[;,.]\s*)([^=;,.]{1,20}?)\s*=\s*([^=;]+)/g)];
+    return s.length > 0 && s.some(m => all.includes(tidy(m[1])) && !isFigure(m[1], m[2])) && words(t) < 120;
   };
-  let plus = false, asides = new Set();
+  let plus = false, asides = new Set(), written = new Map();
   const sign = t => /^\++$/.test(t)           ? t.replace(/\+/g, 'plus ').trim() :
       /^([-–—−‐‑―/]|_+)$/.test(t) ? plus && /[-–—−‐‑―]/.test(t) ? 'minus' : '' :
                                                 t;
@@ -863,37 +881,136 @@ globalThis.ReadAloudText ||= (() => {
                         .replace(/\s+([,;:]|\.(?!\d))/g, '$1')
                         .replace(/,(\s*,)+/g, ',')
                         .replace(/,\s*([;:]|\.(?!\d))/g, '$1');
-  // the words of one row, ready to be said: a footnote stands where its mark is, a short form is explained
-  // the first time it comes
-  function ready(row, S) {  // how many people a column stands for (n = 50) and its reference are said once
-    const late = [];
-    const put = (t, again = ', with the same note,') => {
-      t = t.replace(new RegExp(`(${MARK})(?![\\p{L}\\p{N}])`, 'gu'), (_, k, at) => {
-        const n = S.notes.get(k);
-        if (!n) return '';
-        if (n.said) return again;
-        n.said = true;
-        const x = sayCell(n.text);
-        if (words(x) <= 14 && !/[.;:]\s/.test(x)) return `, ${low(x)},`;
-        late.push(`A note on ${low(tidy(t.slice(0, at)).split(' ').slice(-5).join(' '))}: ${x}.`);
-        return '';
-      });
-      for (const [k, s] of S.short)
-        if (!s.said) {
-          const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${esc(k)})(?![\\p{L}\\p{N}])`, 'u');
-          if (re.test(t)) {
-            s.said = true;
-            t = t.replace(re, (_, a, b) => `${a}${b}, meaning ${low(sayCell(s.text))},`);
-          }
+  // ---- footnotes. Heard, a mark is nothing: it leaves the text, and after the row its note is said as a
+  // note, with the names of all it belongs to: "A note on pain, anxiety, and cough: common in children."
+  const MARKS = new RegExp(`${MARK}(?![\\p{L}\\p{N}])`, 'gu');
+  const unmarked = t => t.replace(MARKS, '');
+  const notesAt = (t, S) => [...t.matchAll(MARKS)].flatMap(
+      m => (S.notes.has(m[0]) ? [m[0]] : m[0].match(/(.)\1*/gu))
+               .filter(k => S.notes.has(k))
+               .map(k => ({k, a: m.index, b: m.index + m[0].length})));
+  // the thing a mark stands at, in the words of the page: back to the last comma, colon, arrow, bracket or
+  // other mark, and on to the end of its phrase. "Pain,* anxiety,*" are two things; "a, b and c*" is c, "a
+  // and b*" is both; behind a bracket it is what the bracket belongs to; of a sentence it is what the
+  // sentence is about
+  const EDGE = new RegExp(
+      `[,;:](?=\\s)|[.!?]\\s|[→⟶➔\\u2063]|\\s[+–—]\\s|[(\\[)\\]]|${
+          MARK}|(?:^|\\s)(?:if|when|unless|because|although)(?=\\s)`,
+      'giu');
+  const LINK =
+      '(?:and|or|in|on|with|without|of|by|for|from|to|at|as|is|are|was|were|has|have|may|can|should|if|when|during|after|before|due|than|that|which|who|despite|within)';
+  const DO =
+      /^(?:avoid|give|stop|discontinue|consider|obtain|perform|administer|prescribe|initiate|evaluate|assess|ensure|maintain|provide|repeat|recommend|encourage|withhold|continue)\s+(?:for\s+)?(?=\S)/i;
+  function thingAt(t, a, b) {
+    const head = t.slice(0, a);
+    const rest = t.slice(b);
+    const l = head.replace(/[\s,;:]+$/, '');
+    const bare = l.replace(/\s*(?:\([^()]*\)|\[[^[\]]*\])/g, '');
+    const from = /\S/.test(bare) ? bare : l;
+    const edge = [...from.matchAll(EDGE)].at(-1);
+    const left = edge ? from.slice(edge.index + edge[0].length) : from;
+    let name =
+        tidy(
+            (edge?.[0] === ',' ? left.split(/\s(?:and|or|&)\s/i).at(-1) : left) +
+            (/[,;:]\s*$/.test(head) ?
+                 '' :
+                 rest.match(
+                         new RegExp(`^(?:\\s+(?!${LINK}(?!\\p{L}))[\\p{L}\\d][\\p{L}\\d'’/-]*){1,5}`, 'iu'))
+                         ?.[0]
+                         .replace(
+                             /\s+(?:\w+ed|bound|seen|found|given|known|present|due)$/i,
+                             x => new RegExp(`^\\s+${LINK}(?!\\p{L})`, 'iu')
+                                      .test(rest.slice(rest.indexOf(x) + x.length)) ?
+                                 '' :
+                                 x) ||
+                     ''))
+            .replace(/^(?:and|or|&)\s+/i, '');
+    const whole = !edge && !/\S/.test(rest);
+    if (clause(low(name)))
+      name =
+          name.slice(0, low(name).match(VERB).index)
+              .replace(
+                  /(?:\s+(?:\w+ly|often|sometimes|always|never|but|and|or|that|which|to|of|in))*\s*$/, '') ||
+          name;
+    const last = name.split(/\s(?:and|or|&)\s/i).at(-1);
+    if (DO.test(last)) name = last.replace(DO, '');
+    const ws = name.split(' ');
+    if (ws.length > 8) {
+      let k = 8;
+      while (k > 2 && !new RegExp(`^${LINK}$`, 'i').test(ws[k])) k--;
+      if (k > 2 || ws.length > 12) name = ws.slice(0, k > 2 ? k : 8).join(' ');
+    }
+    name = low(sayCell(name));
+    return {name: name && (DO.test(name) || name.search(VERB) === 0) ? `“${name}”` : name, whole};
+  }
+  // short forms are explained the first time they come
+  function explained(t, S) {
+    for (const [k, s] of S.short)
+      if (!s.said) {
+        const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${esc(k)})(?![\\p{L}\\p{N}])`, 'u');
+        if (re.test(t)) {
+          s.said = true;
+          t = t.replace(re, (_, a, b) => `${a}${b}, meaning ${low(sayCell(s.text))},`);
         }
-      return neat(t);
+      }
+    return neat(t);
+  }
+  // a note that comes again in a later row is said again when it is short; a long one is called by what it
+  // was said of
+  function noteOn(k, names, S) {
+    const n = S.notes.get(k);
+    const x = low(sayCell(n.text));
+    const of = and([...new Set(names)]);
+    if (n.said && words(x) > 10)
+      return names.includes(n.of) ? `The note on ${n.of} goes here, too.` :
+                                    `The note on ${n.of} also goes for ${of}.`;
+    if (!n.said) {
+      n.said = true;
+      n.of = names[0];
+    }
+    return `A note on ${of}: ${explained(x, S)}.`;
+  }
+  // the words of one row, ready to be said, and the notes that come after it
+  function ready(row, S) {  // how many people a column stands for (n = 50) and its reference are said once
+    const marks = [];
+    const once = t => {
+      for (const {k, a, b} of notesAt(t, S)) {
+        const x = thingAt(t, a, b).name || low(sayCell(unmarked(t))), id = k + x;
+        if (!x || S.noted.has(id)) continue;
+        S.noted.add(id);
+        marks.push({k, name: x});
+      }
+    };
+    const put = t => explained(unmarked(t), S);  // a name that comes back in every row has its note once
+    // the only thing in its place, and no name for the ear (a number, a sign, "normal", a sentence): the
+    // column's name says better what is meant
+    const plainName = h => {
+      const t =
+          low(sayCell(
+                  unmarked(written.get(h) || h.split('\u2063, ').at(-1)).replace(/\s*\([^()]*\)\s*$/, '')))
+              .replace(/:$/, '');
+      const unit = t.match(/,\s*([^,]+)$/)?.[1];
+      return unit && UNIT.test(unit) ? t.slice(0, t.lastIndexOf(',')) : t;
+    };
+    const weak = t => number(t) || SIGNS.test(t) || !/\p{L}{2}/u.test(t) || quality(t) || DESCRIBES.test(t) ||
+        /^(?:increased|decreased)$/.test(t) || clause(t);
+    const seek = (p, c) => {
+      for (const {k, a, b} of notesAt(p.text, S)) {
+        const x = thingAt(p.text, a, b);
+        const col = c.p.length < 2 && !p.sub.length && c.h.length ? plainName(c.h.at(-1)) : '';
+        const name = col && (!x.name || x.whole && (weak(x.name) || clause(low(sayCell(unmarked(p.text)))))) ?
+            col :
+            x.name || low(unmarked(row.label || ''));
+        if (name) marks.push({k, name, p: x.whole && p});
+      }
+      p.sub.forEach(q => seek(q, c));
     };
     // an AND or OR that the table writes between two points joins just these two
     const join = ps => {
       const got = [];
       let c = '';
       for (const p of ps) {
-        let t = sign(p.text);
+        let t = sign(tidy(unmarked(p.text)));
         let end = t.match(/^(.*?)[\s,;]*\b(and|or)$/i);
         let start = t.match(/^(and|or)\b[\s,;]+(.+)$/i);
         if (/^(and|or)$/i.test(t)) {
@@ -911,31 +1028,43 @@ globalThis.ReadAloudText ||= (() => {
       return got.map(p => ({t: put(low(sayCell(p.t))), c: p.c, sub: join(p.sub), el: p.el}))
           .filter(p => p.t || p.sub.length);
     };
+    const name = row.label ?? row.line;
+    if (name) once(written.get(name) || name);
     const done = {
       label: put(low(row.label ?? sayCell(row.line))),
-      raw: row.label || '',
-      late,
-      cells:
-          (row.cells ||
-           []).map(c => ({
-                     raw: c.h,
-                     h: c.h.map(
-                         h => put(low(S.told.has(h) &&
-                                          h.replace(
-                                               /,?\s*\bn\s?=\s?\d+(,\d{3})*|, reference [\d, –-]*\d/gi, '')
-                                              .trim() ||
-                                      h),
-                                  '')
-                                  .replace(
-                                      /^.*$/,
-                                      t => S.told.has(h) && row.cells.length === 1 && words(h) > 6 ? '' : t)
-                                  .replace(/,$/, '')),
-                     p: join(c.p)
-                   }))
+      raw: unmarked(row.label || ''),
+      cells: (row.cells || []).map(c => {
+        c.h.forEach(h => once(written.get(h) || h));
+        c.p.forEach(p => seek(p, c));
+        return {
+          raw: c.h.map(unmarked),
+          h: c.h.map(
+              h => put(low(S.told.has(h) &&
+                               h.replace(/,?\s*\bn\s?=\s?\d+(,\d{3})*|, reference [\d, –-]*\d/gi, '')
+                                   .trim() ||
+                           h))
+                       .replace(/^.*$/, t => S.told.has(h) && row.cells.length === 1 && words(h) > 6 ? '' : t)
+                       .replace(/,$/, '')),
+          p: join(c.p)
+        };
+      })
     };
     for (const c of row.cells || [])
       for (const h of c.h) S.told.add(h);
-    return done;
+    const ps = row.cells?.length === 1 ? row.cells[0].p : [];
+    const all = k => ps.length > 2 &&
+        ps.every(p => !p.sub.length && marks.some(m => m.k === k && m.p === p)) &&
+        marks.every(m => m.k !== k || m.p);
+    return {
+      ...done,
+      late: [...new Set(marks.map(m => m.k))].map(k => {
+        const n = S.notes.get(k);
+        const first = !n.said;
+        const t = noteOn(k, all(k) ? ['all of these'] : marks.filter(m => m.k === k).map(m => m.name), S);
+        if (first && all(k)) n.of = done.label || n.of;
+        return t;
+      })
+    };
   }
   // how a line is tied to the points under it. "Such as" only where they are examples of it: "drugs, such as
   // a and b", "virilization, such as ...". "The classic triad of a, b, and c"; "2 of the following: a, b, and
@@ -1408,9 +1537,11 @@ globalThis.ReadAloudText ||= (() => {
     }
     const title = low(sayCell(S.title.replace(new RegExp(MARK, 'gu'), '')));
     const said = [];
-    const add = (text, el, to) => {
+    const add = (text, el, to, notes = []) => {
       text = neat(text.replace(/\u2063/g, ''));
-      if (words(text)) said.push({text: cap(text), el, to});
+      if (!words(text)) return;
+      text = cap(text);
+      said.push({text: [text, ...notes].join(' '), el, to, own: notes.length ? text.split(' ').length : 0});
     };
     const heads = S.body.find(r => r.head)?.head;
     const groups = heads && facing(S.body.filter(r => r.head === heads), heads) === 'things' ?
@@ -1419,15 +1550,22 @@ globalThis.ReadAloudText ||= (() => {
     const met = groups.length > 1 && groups.length < 6 && !groups.some(h => /\u2063/.test(h)) ?
         ready({label: '', cells: groups.map(h => ({h: [h], p: []}))}, S) :
         null;  // the ear cannot look ahead: the opening says what is compared
-    add(
-        [
-          `Here is a table${title ? ` on ${title}` : ''}${
-              met ? `, comparing ${and(met.cells.map(c => c.h[0]))}` :
-                  S.by ? `, by ${low(S.by)}` :
-                         ''}.`,
-          ...(met?.late || [])
-        ].join(' '),
-        S.titleEl || S.rows[0]);
+    const at = S.title ? notesAt(S.title, S).map(m => ({
+                                                   ...m,
+                                                   ...thingAt(S.title, m.a, m.b),
+                                                   whole: !/\S/.test(unmarked(S.title.slice(m.b)))
+                                                 })) :
+                         [];
+    const corner = !met && S.by && heads ? ready({label: '', cells: [{h: [heads[0]], p: []}]}, S) : null;
+    const top = [...new Set(at.map(m => m.k))].map(
+        k => noteOn(k, at.filter(m => m.k === k).map(m => m.whole || !m.name ? 'this table' : m.name), S));
+    add([`Here is a table${title ? ` on ${title}` : ''}${
+             met ? `, comparing ${and(met.cells.map(c => c.h[0]))}` :
+                 S.by ? `, by ${corner?.cells[0].h[0] || low(S.by)}` :
+                        ''}.`]
+            .join(''),
+        S.titleEl || S.rows[0], undefined, [...top, ...(corner?.late || []), ...(met?.late || [])]);
+    if (corner) S.told.delete(heads[0]);
     for (const h of new Set(S.body.map(r => r.head).filter(Boolean))) {
       const rs = S.body.filter(r => r.head === h);
       const firstOf = r => r.own?.values?.().next().value;
@@ -1470,12 +1608,11 @@ globalThis.ReadAloudText ||= (() => {
       if (r.gone) continue;
       const x = r.heard;
       if (r.line) {
-        add([x.label.replace(/\.$/, '') + '.', ...x.late].join(' '), r.el);
+        add(x.label.replace(/\.$/, '') + '.', r.el, undefined, x.late);
         continue;
       }
       if (S.one) {
-        const got = tellPart(x, S);
-        const t = got.map(g => g.text).join(' ') + x.late.join(' ');
+        const got = tellPart(x, S), t = got.map(g => g.text).join(' ');
         if (r.own.size && lacking(r.own, t).length)
           got.splice(0, got.length, {
             text: `${r.label ? r.label.replace(/:$/, '') + ': ' : ''}${
@@ -1483,20 +1620,19 @@ globalThis.ReadAloudText ||= (() => {
                         .p.flatMap(all => [all.text, ...all.sub.map(q => q.text)])
                         .map(t => low(sayCell(t.replace(new RegExp(MARK, 'gu'), '')))))}.`
           });
-        if (got.length) got.at(-1).text = [got.at(-1).text, ...x.late].join(' ');
-        for (const g of got) add(g.text, g.el || r.el, g.to || r.to);
+        for (const g of got) add(g.text, g.el || r.el, g.to || r.to, g === got.at(-1) ? x.late : []);
         continue;
       }
       let text = sentence(x, words(S.by) < 4 ? S.by : '', how.get(r.head));
-      if (lacking(r.own, text + x.late.join(' ')).length)
-        text = `${r.label ? r.label + ': ' : ''}${
+      if (lacking(r.own, text).length)
+        text = `${r.label ? unmarked(r.label) + ': ' : ''}${
             and(r.cells.flatMap(c => lines(c.cell))
                     .map(t => low(sayCell(t.replace(new RegExp(MARK, 'gu'), '')))))}.`;
-      add([text, ...x.late].join(' '), r.el);
+      add(text, r.el, undefined, x.late);
     }
     const last = S.rows.at(-1);
     for (const [k, n] of S.notes)
-      if (!n.said) add(`A note: ${low(sayCell(n.text))}.`, last);
+      if (!n.said) add(`A note: ${explained(low(sayCell(n.text)), S)}.`, last);
     const left = [...S.short].filter(([, s]) => !s.said);
     if (left.length) add(left.map(([k, s]) => `${k} means ${low(sayCell(s.text))}`).join('; ') + '.', last);
     for (const t of S.loose) add(sayCell(t) + '.', last);
@@ -1911,7 +2047,9 @@ globalThis.ReadAloudText ||= (() => {
     return p ? region(p) : document.body;
   };
 
-  function inRow({text, el, to}) {
+  function inRow({text, el, to, own}) {
+    const all = text.split(' '), more = own ? all.length - own : 0;
+    if (more) text = all.slice(0, own).join(' ');
     let raw = '';
     const map = [], els = [el];
     while (to && els.at(-1) !== to && els.at(-1).nextElementSibling) els.push(els.at(-1).nextElementSibling);
@@ -1924,7 +2062,7 @@ globalThis.ReadAloudText ||= (() => {
         raw += b.text;
         map.push(...b.map);
       }
-    return {spots: spots(text, raw, map), asides: bracketed(text, raw)};
+    return {spots: [...spots(text, raw, map), ...Array(more).fill(null)], asides: bracketed(text, raw)};
   }
 
   // everything that will be said from this element on: [{ text, range }], with the problems found by the
@@ -1984,9 +2122,22 @@ globalThis.ReadAloudText ||= (() => {
         continue;
       }
       const after = [];
-      while (bs[i + 1]?.kind === 'text' && after.length < 8 && belongs(plainly(bs[i + 1].el), b.el))
-        after.push(plainly(bs[++i].el));
-      const t = tellTable(b.el, after), lost = missing(b.el, t);
+      for (let j = i + 1, gap = 0, between = '';
+           bs[j]?.kind === 'text' && gap < 4 && after.length < 12 && !bs[j].el.closest(HEAD);) {
+        const line = plainly(bs[j].el);
+        if (belongs(line, b.el, between)) {
+          after.push(line);
+          bs.splice(j, 1);
+        } else {
+          between += ' ' + line;
+          gap++;
+          j++;
+        }
+      }
+      const t = tellTable(b.el, after) /* "Values are means" may stand between a table and its footnotes: it
+                                          is read as the text it is */
+          ;
+      const lost = missing(b.el, t);
       if (lost.length) problems.push({table: b.text.slice(0, 60), lost});
       said.push(...t.map((s, k) => {
         const range = new Range();

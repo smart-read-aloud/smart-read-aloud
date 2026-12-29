@@ -662,6 +662,7 @@ audio.onpause = () => {
 audio.onplaying = () => {
   hush.pause();
   const r = R;
+  if (r?.still != null) return go(r.still);
   if (r?.playing && r.paused && !audio.paused) {
     r.paused = false;
     since = Date.now();
@@ -728,13 +729,20 @@ function follow() {  // marks the word that is spoken now, and comes back when t
               (Math.min(s.stop ?? Infinity, next == null ? Infinity : next - LEAD) - t) / audio.playbackRate *
                   1000)));
 }
-function go(id) {
+// still: it is paused and stays so, only the place moves (back, next); nothing is asked for until play is
+// pressed
+function go(id, still) {
   const r = R;
   if (!r) return;
   id = Math.max(0, Math.min(id, r.total - 1));
   r.playing = false;
   audio.pause();
   r.over = false;
+  if (still) {
+    r.still = id;
+    return tell('state', {state: 'paused'});
+  }
+  r.still = null;
   r.p = r.parts.findLastIndex(p => p.first <= id);
   r.want = id - r.parts[r.p].first;
   r.said = -1;
@@ -859,7 +867,9 @@ async function order(m) {
   } else if (m.what === 'resume') {
     enough();
     r.paused = false;
-    if (r.over)
+    if (r.still != null)
+      go(r.still);
+    else if (r.over)
       go(0);
     else if (r.playing) {
       since = Date.now();
@@ -873,6 +883,8 @@ async function order(m) {
     audio.playbackRate = m.value / (r.pace || 1);
   } else if (m.what === 'jump')
     go(m.value);
+  else if (m.what === 'move')
+    go(m.value, true);
   else if (m.what === 'stop')
     return stop();
 }
