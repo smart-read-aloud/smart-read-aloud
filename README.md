@@ -6,27 +6,35 @@ A Chrome extension that reads web pages out loud. It reads tables like an actual
 
 ## Install
 
-1. Download [smart-read-aloud.zip](https://github.com/smart-read-aloud/smart-read-aloud/releases/latest/download/smart-read-aloud.zip) → unzip it
-2. Go to `chrome://extensions` → turn on **Developer mode** (top right)
-3. **Load unpacked** → pick the unzipped folder
-4. Click the puzzle piece (top right) → pin Smart Read Aloud
+1. Download [smart-read-aloud.zip](https://github.com/smart-read-aloud/smart-read-aloud/releases/latest/download/smart-read-aloud.zip) → unzip it in your Downloads folder
+2. Go to `chrome://extensions` (type it in the address bar) → turn on **Developer mode** (top right)
+3. Click **Load unpacked** (top left) → pick the smart-read-aloud folder in Downloads
+4. Click the puzzle piece (right of the address bar) → click the pin next to Smart Read Aloud
 
-Keep the folder and Developer mode on, or it stops working.
+Leave the smart-read-aloud folder in Downloads and Developer mode on, or it stops working.
+
+## Update
+
+It doesn't update on its own. To get the newest version:
+
+1. Delete the smart-read-aloud folder and smart-read-aloud.zip from Downloads
+2. Download [smart-read-aloud.zip](https://github.com/smart-read-aloud/smart-read-aloud/releases/latest/download/smart-read-aloud.zip) → unzip it in Downloads
+3. Go to `chrome://extensions` → click the round arrow on Smart Read Aloud
 
 ## Use
 
-Click the icon (next to the puzzle piece) → click a paragraph.
+Click the Smart Read Aloud icon (next to the puzzle piece) → click the paragraph where it should start.
 
 ## Voices
 
 The built-in voice runs on your computer (nothing gets sent anywhere).
 
-For Google's better voices, you need a key (free in the US):
+For Google's better voices, you need a Google API key (free in the US):
 
-1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → sign in → **Create API key** → copy it
-2. Open Smart Read Aloud (click its icon in Chrome) → click the gear icon → paste your key
+1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → sign in → **Create API key** → copy the key
+2. Click the Smart Read Aloud icon → click the gear → paste the key under **Google key**
 
-Google then gets the text it reads.
+With Google's voices, the text it reads gets sent to Google.
 
 ## What doesn't work
 
