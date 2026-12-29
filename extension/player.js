@@ -3,6 +3,7 @@ import {speak, wav, RATE} from './gemini.js';
 import {Pauses, align, weight} from './align.js';
 import {Level} from './level.js';
 import {Again} from './again.js';
+import {hurried, usual} from './pace.js';
 import './choices.js';
 import * as kept from './kept.js';
 const LEAD = .05;  // the mark leaves for the page this much before the word, so that it arrives with it
@@ -22,11 +23,15 @@ let R = null;                     // the reading: { parts, p, seg, speed, want, 
 
 // ---- the ear: a worker that finds the moment of every word (words.js)
 const parts = new Map();
-let ear, count = 0;
+const worth = new Map();
+const paces = JSON.parse(localStorage.getItem('paces') || '{}');
+let ear, count = 0;  // worth: how long a word should take; paces: how fast each voice usually reads (pace.js)
 const listen = m => {
   if (!ear) {
     ear = new Worker('words.js', {type: 'module'});
-    ear.onmessage = ({data: m}) => m.fault ? deaf(m.fault) : parts.get(m.id)?.found(m);
+    ear.onmessage = ({data: m}) => m.worth ? m.worth.forEach(([w, x]) => worth.set(w, x)) :
+        m.fault                            ? deaf(m.fault) :
+                                             parts.get(m.id)?.found(m);
     ear.onerror = e => deaf(e.message);
   }
   ear.postMessage(m, m.sound ? [m.sound.buffer] : []);
@@ -101,6 +106,7 @@ class Part {
     this.at = null;
     this.heard = this.since = 0;
     this.sure = this.asked = this.whole = false;
+    this.slow = new Map();
     this.map = this.of = this.to = this.last = this.again = null;
     this.by = '';
     this.over = new Promise(ok => this.fin = ok);
@@ -207,6 +213,31 @@ class Part {
       return this.place(n, null);
     }
     return {k: Math.max(0, this.guess.findLastIndex(s => s <= t + .08)), w: -1, next: null};
+  }
+  // how many times slower word w of sentence k is played: an aside as fast as the rest of its sentence
+  // (pace.js)
+  pace(k, w) {
+    const own = R.asides.get(this.said[k]);
+    const i = own ? own.findIndex(([a, z]) => w >= a && w <= z) : -1;
+    if (i < 0) return 1;
+    const known = [this.sure, this.heard, worth.size].join();
+    let e = this.slow.get(k);
+    if (!e?.all && e?.known !== known)
+      this.slow.set(k, e = {
+        known,
+        all: hurried(
+            this, k, R.asides, worth, this.sure ? this.n / RATE : this.heard - .4, paces[this.by || R.voice])
+      });
+    return e.all?.[i] || 1;
+  }
+  // its pace is noted once, for the beginning of the next readings with this voice
+  note() {
+    if (this.noted || !this.sure) return;
+    const x = usual(this, R.asides, worth, this.n / RATE);
+    if (!x) return;
+    this.noted = true;
+    paces[this.by || R.voice] = x;
+    localStorage.setItem('paces', JSON.stringify(paces));
   }
   place(n, next) {
     const k = Math.max(0, this.off.findLastIndex(o => o <= n));
@@ -467,6 +498,7 @@ class Part {
   async load(r) {
     if (this.state !== 'new') return;
     this.state = 'loading';
+    listen({worth: [...new Set(this.said.flatMap(s => s.split(' ')))].filter(w => !worth.has(w))});
     const own = await kept.name(r.voice, this.said);
     if (R !== r) return;
     let [id, j] = this.from || [], of = live.get(id);
@@ -608,6 +640,7 @@ function pump() {  // plays the next piece as soon as it is there
     tell('voice', {by: r.by, why: r.why});
   }
   r.playing = true;
+  r.pace = 1;
   since = Date.now();
   audio.src = s.url;
   audio.defaultPlaybackRate = audio.playbackRate = r.speed;
@@ -638,6 +671,7 @@ audio.onplaying = () => {
 };  // and its play key
 audio.onended = () => {
   if (!R) return;
+  R.parts[R.p]?.note();
   R.playing = false;
   R.seg++;
   pump();
@@ -670,10 +704,16 @@ function follow() {  // marks the word that is spoken now, and comes back when t
     r.said = id;
     r.word = -1;
     tell('at', {id});
+    part.note();
   }
   if (w >= 0 && w !== r.word) {
     r.word = w;
     tell('word', {id, w});
+  }
+  const f = w < 0 ? 1 : part.pace(k, w);
+  if (f !== r.pace) {
+    r.pace = f;
+    audio.playbackRate = r.speed / f;
   }
   if (part.done && part.n / RATE - t < 40 * r.speed && r.parts[r.p + 1]) r.parts[r.p + 1].load(r);
   if (s.to - t < r.speed && !part.segs[r.seg + 1] && !part.more() && part.done && r.parts[r.p + 1]?.n &&
@@ -685,7 +725,8 @@ function follow() {  // marks the word that is spoken now, and comes back when t
           10,
           Math.min(
               60,
-              (Math.min(s.stop ?? Infinity, next == null ? Infinity : next - LEAD) - t) / r.speed * 1000)));
+              (Math.min(s.stop ?? Infinity, next == null ? Infinity : next - LEAD) - t) / audio.playbackRate *
+                  1000)));
 }
 function go(id) {
   const r = R;
@@ -792,6 +833,7 @@ async function order(m) {
       seg: 0,
       said: -1,
       speed: m.speed,
+      asides: new Map(m.asides || []),
       voice: m.voice,
       key: m.key,
       models: m.models,
@@ -828,7 +870,7 @@ async function order(m) {
       pump();
   } else if (m.what === 'speed') {
     r.speed = m.value;
-    audio.playbackRate = m.value;
+    audio.playbackRate = m.value / (r.pace || 1);
   } else if (m.what === 'jump')
     go(m.value);
   else if (m.what === 'stop')

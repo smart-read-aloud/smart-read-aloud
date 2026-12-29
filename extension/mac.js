@@ -32,7 +32,7 @@ export async function speakHere({voice, pieces, signal, onSound}) {
     for (const [i, p] of pieces.entries()) {
       if (signal.aborted) return;
       if (i) onSound(new Int16Array(RATE * PAUSE));
-      for await (const c of tts.stream(p, {voice, signal})) {
+      for await (const c of tts.stream(p.replace(/\u00a0/g, ' '), {voice, signal})) {
         if (signal.aborted) return;
         onSound(Int16Array.from(c, x => Math.max(-1, Math.min(1, x)) * 32767));
       }

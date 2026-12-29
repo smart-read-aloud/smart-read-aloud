@@ -24,7 +24,7 @@ The built-in voice runs on your computer (nothing gets sent anywhere).
 For Google's better voices, you need a key (free in the US):
 
 1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → sign in → **Create API key** → copy it
-2. Right-click the extension's icon → **Options** → paste it
+2. Open Smart Read Aloud (click its icon in Chrome) → click the gear icon → paste your key
 
 Google then gets the text it reads.
 

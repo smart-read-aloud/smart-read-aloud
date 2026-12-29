@@ -13,6 +13,7 @@ else
     const PART = 500;
     let S = [];
     let parts = [];
+    let asides = [];
     let state = 'idle';
     let set = {voice: 'Charon', speed: 1, color: 'blue'};
     let keys = {};
@@ -39,6 +40,8 @@ else
     const PAUSE = svg('<path d="M4 3h4v14H4zM12 3h4v14h-4z"/>');
     const HEAR = svg('<path d="M7 5l8 5-8 5z"/>');
     const HUSH = svg('<path d="M6 6h8v8H6z"/>');
+    const COG = svg(
+        '<path fill-rule="evenodd" d="M8.4 4.1L8.6 2.0L11.4 2.0L11.6 4.1L13.0 4.7L14.7 3.4L16.6 5.3L15.3 7.0L15.9 8.4L18.0 8.6L18.0 11.4L15.9 11.6L15.3 13.0L16.6 14.7L14.7 16.6L13.0 15.3L11.6 15.9L11.4 18.0L8.6 18.0L8.4 15.9L7.0 15.3L5.3 16.6L3.4 14.7L4.7 13.0L4.1 11.6L2.0 11.4L2.0 8.6L4.1 8.4L4.7 7.0L3.4 5.3L5.3 3.4L7.0 4.7zM10 7.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z"/>');
     function show() {
       if (host?.isConnected) return;
       document.querySelectorAll('read-aloud-bar').forEach(x => x.remove());
@@ -49,7 +52,7 @@ else
           `:host{all:initial;position:fixed;z-index:2147483647;left:50%;bottom:64px;transform:translateX(-50%)}
       .bar{display:flex;align-items:center;gap:4px;height:44px;padding:0 8px;background:#20262b;color:#f2f4f5;border:1px solid #55616a;border-radius:6px;font:14px/1 system-ui,sans-serif;cursor:grab;user-select:none}
       button{all:unset;box-sizing:border-box;min-width:32px;height:32px;display:grid;place-items:center;border-radius:4px;cursor:pointer;color:inherit}button:hover{background:#38424a}button:focus-visible{outline:2px solid var(--c)}
-      .say{padding:0 10px;white-space:nowrap}.say:empty{display:none}.say.fix{text-decoration:underline;cursor:pointer}.bar.pick>:not(.say):not(.vbox):not(#close){display:none}.line{width:1px;height:24px;background:#55616a;margin:0 4px}.sbox{position:relative}.pop{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);padding-bottom:12px;visibility:hidden;transition:visibility 0s .25s}.down .pop{bottom:auto;top:100%;padding:12px 0 0}.in{display:flex;align-items:center;height:36px;padding:0 14px;background:#20262b;border:1px solid #55616a;border-radius:6px}.sbox:not(.shut):is(:hover,.hold,:has(:focus-visible)) .pop{visibility:visible;transition-delay:0s}.speed{appearance:none;width:200px;height:4px;margin:0;border-radius:2px;cursor:pointer;background:linear-gradient(var(--c),var(--c)) 0/var(--f) 100% no-repeat #55616a}.speed::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;background:#f2f4f5}.speed:focus-visible{outline:2px solid var(--c);outline-offset:6px}.num{min-width:52px;font-variant-numeric:tabular-nums}#voice{padding:0 6px}.vbox.open .pop{visibility:visible;transition-delay:0s}.list{display:block;height:auto;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding:4px;cursor:default;color-scheme:dark;scrollbar-width:thin;scrollbar-color:#55616a transparent}.row{display:flex}.row .take{display:flex;justify-content:start;align-items:baseline;gap:8px;min-width:190px;padding:9px 12px 0 6px}.take small{font-size:12px;opacity:.75;white-space:nowrap}.row.on{background:#2f3940;border-radius:4px}.row.on .take{color:var(--c)}.hear svg{width:16px;height:16px}.list:not(.free) .more,.free .row:not(.own){display:none}.more .take{padding-left:38px}`);
+      .say{padding:0 10px;white-space:nowrap}.say:empty{display:none}.say.fix{text-decoration:underline;cursor:pointer}.bar.pick>:not(.say):not(.vbox):not(#settings):not(#close){display:none}.line{width:1px;height:24px;background:#55616a;margin:0 4px}.sbox{position:relative}.pop{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);padding-bottom:12px;visibility:hidden;transition:visibility 0s .25s}.down .pop{bottom:auto;top:100%;padding:12px 0 0}.in{display:flex;align-items:center;height:36px;padding:0 14px;background:#20262b;border:1px solid #55616a;border-radius:6px}.sbox:not(.shut):is(:hover,.hold,:has(:focus-visible)) .pop{visibility:visible;transition-delay:0s}.speed{appearance:none;width:200px;height:4px;margin:0;border-radius:2px;cursor:pointer;background:linear-gradient(var(--c),var(--c)) 0/var(--f) 100% no-repeat #55616a}.speed::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;background:#f2f4f5}.speed:focus-visible{outline:2px solid var(--c);outline-offset:6px}.num{min-width:52px;font-variant-numeric:tabular-nums}#voice{padding:0 6px}.vbox.open .pop{visibility:visible;transition-delay:0s}.list{display:block;height:auto;max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding:4px;cursor:default;color-scheme:dark;scrollbar-width:thin;scrollbar-color:#55616a transparent}.row{display:flex}.row .take{display:flex;justify-content:start;align-items:baseline;gap:8px;min-width:190px;padding:9px 12px 0 6px}.take small{font-size:12px;opacity:.75;white-space:nowrap}.row.on{background:#2f3940;border-radius:4px}.row.on .take{color:var(--c)}.hear svg{width:16px;height:16px}.list:not(.free) .more,.free .row:not(.own){display:none}.more .take{padding-left:38px}`);
       r.adoptedStyleSheets = [css];
       r.innerHTML = `<div class="bar"><button id="back" title="Previous sentence${k('back')}">${
           svg('<path d="M3 3h3v14H3zM17 3v14L7 10z"/>')}</button><button id="play" title="Play or pause${
@@ -61,7 +64,8 @@ else
                       v}"><button class="hear" title="Hear ${v}">${HEAR}</button><button class="take">${
                       v}<small>${is}</small></button></span>`)
               .join(
-                  '')}<span class="row own more"><button class="take" title="Open settings">Google's voices<small>need a key</small></button></span></span></span></span><button id="close" title="Close">${
+                  '')}<span class="row own more"><button class="take" title="Open settings">Google's voices<small>need a key</small></button></span></span></span></span><button id="settings" title="Settings">${
+          COG}</button><button id="close" title="Close">${
           svg('<path d="M5 3.6L10 8.6l5-5L16.4 5l-5 5 5 5-1.4 1.4-5-5-5 5L3.6 15l5-5-5-5z"/>')}</button></div>`;
       ui = q => r.querySelector(q);
       document.documentElement.append(host);
@@ -75,6 +79,7 @@ else
       ui('#back').onclick = () => jump(at - 1);
       ui('#next').onclick = () => jump(at + 1);
       ui('#close').onclick = close;
+      ui('#settings').onclick = () => send({type: 'settings'});
       ui('.say').onclick = () => ui('.say').classList.contains('fix') && send({type: 'settings'});
       ui('.speed').oninput = e => speed(+e.target.value - set.speed);
       const sb = ui('.sbox');
@@ -230,7 +235,7 @@ else
     const again = i => {
       state = 'waiting';
       draw();
-      send({type: 'read', parts, at: at = i});
+      send({type: 'read', parts, asides, at: at = i});
     };
     const order = async (m, i = at) => {
       const a = await send({type: 'do', ...m});
@@ -341,7 +346,8 @@ else
         parts.at(-1).push(p);
         n += w;
       }
-      send({type: 'read', parts});
+      asides = said.filter(s => s.asides?.length).map(s => [s.text, s.asides]);
+      send({type: 'read', parts, asides});
     }
     // other extensions cut the text into new pieces while it is read (AMBOSS marks its terms): then the
     // places are looked up anew

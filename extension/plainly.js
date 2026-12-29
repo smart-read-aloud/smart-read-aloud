@@ -1,3 +1,4 @@
+import {spelled} from './spelled.js';
 // What a small voice cannot read by itself is written out in words before it gets the text: Roman numerals,
 // units, fractions, codes. General rules; the page and the marking keep the page's own words.
 const ROMAN =
@@ -113,14 +114,14 @@ export function plainly(t) {
                    n + (c ? ' ' + c.toUpperCase() : '') + (k ? ' ' + k : '') + (plus ? ' positive ' : ''))
           .replace(/ positive (?=[\s,.;:)]|$)/g, ' positive');
   t = t.replace(/\b(?!ITS\b|ILL\b)([B-DF-HJ-NP-TV-XZI][B-DF-HJ-NP-TV-XZ]{2})\b/g, m => spell(m));
-  return t.replace(/\b([A-Z][a-z]?)(?:\+{1,2}|⁺)(?=[\s,.;]|$)/g, '$1 plus')
-      .replace(/\s?%/g, ' percent')
-      .replace(
-          /([$€£]\s?)?(\d[\d,]*)\.(\d+)/g,
-          (m, money, a, b) => money ? m : `${a} point ${[...b].join(' ')}`)
-      .replace(/(?<=[\p{L}\d])[-‐‑](?=\p{L})|(?<=\p{L})[-‐‑](?=\d)/gu, ' ')
-      .replace(/(?<=\p{L}{2})[-‐‑](?=\s)/gu, '')
-      .replace(/\s+/g, ' ')
-      .trim();  // it says a hyphen between two words now and then: "glucagon dash secreting" (heard, and 0.31
-                // s of "dash" found in the sound)
+  return spelled(t.replace(/\b([A-Z][a-z]?)(?:\+{1,2}|⁺)(?=[\s,.;]|$)/g, '$1 plus')
+                     .replace(/\s?%/g, ' percent')
+                     .replace(
+                         /([$€£]\s?)?(\d[\d,]*)\.(\d+)/g,
+                         (m, money, a, b) => money ? m : `${a} point ${[...b].join(' ')}`)
+                     .replace(/(?<=[\p{L}\d])[-‐‑](?=\p{L})|(?<=\p{L})[-‐‑](?=\d)/gu, ' ')
+                     .replace(/(?<=\p{L}{2})[-‐‑](?=\s)/gu, '')
+                     .replace(/\s+/g, ' ')
+                     .trim());  // it says a hyphen between two words now and then: "glucagon dash secreting"
+                                // (heard, and 0.31 s of "dash" found in the sound)
 }

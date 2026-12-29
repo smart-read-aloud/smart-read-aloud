@@ -172,6 +172,7 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
         to: 'player',
         type: 'read',
         parts: m.parts,
+        asides: m.asides,
         at: m.at,
         key,
         ...set,

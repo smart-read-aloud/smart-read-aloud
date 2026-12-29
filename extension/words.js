@@ -2,6 +2,7 @@
 // only the moments are looked for. It runs on this computer and sends nothing anywhere.
 import createModule from './lib/soundswallower.web.js';
 import {speller, WIDE} from './phones.js';
+import {effort} from './pace.js';
 const RATE = 24000, jobs = [];
 let ear, spell, busy = false, now = null,
                 names = new Map();  // now: the job the ear is on; it can follow only one sound at a time
@@ -51,6 +52,9 @@ function tell(j, done) {  // at[n]: the second at which word n begins, -1 while 
   postMessage({id: j.id, at, heard: j.heard, done});
 }
 onmessage = ({data: m}) => {
+  if (m.worth)
+    return void ready.then(() => postMessage({worth: m.worth.map(w => [w, effort(w, spell(w))])}))
+        .catch(() => {});  // how long these words should take (pace.js)
   if (m.words) jobs.push({id: m.id, words: m.words, sound: [], i: 0});
   const j = jobs.find(j => j.id === m.id);
   if (j) {
