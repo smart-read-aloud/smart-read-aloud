@@ -1,6 +1,7 @@
 // What Google has read once is kept on this computer and can be heard again from any of its sentences without
 // a new reading.
 import {RATE} from './gemini.js';
+import {again} from './again.js';
 const MOST = 500e6, GAP = .12;  // about 50 readings of three minutes; GAP: a sentence is cut out so long
                                 // before its first word, inside the pause
 // s: the sound and the moment of every word. t: what was said and where each sentence begins; small, so all
@@ -65,6 +66,42 @@ export const drop = async id => {
   }
 };
 export const get = id => store('s', 'readonly', s => s.get(id)).catch(() => null);
+// Readings kept by a version before 0.6.6 can have two faults. The voice may begin again in their middle
+// (again.js), and every sentence after that place sounds as another one: those are thrown away. And the
+// moments of their words may be wrong from some place on (the ear's narrow setting, phones.js), and with them
+// the places where they are cut: these are looked for anew. Each is looked through once, when it is next
+// wanted (some 5 s for an explanation), and noted as fine; what is kept since then was looked through while
+// it came. hear(sound, said): the ear; it answers the moments, or null
+export async function fine(id, said, hear) {
+  const e = index.find(x => x.id === id);
+  if (e?.fine) return true;
+  const v = await get(id);
+  if (!v) {
+    if (e) await drop(id);
+    return false;
+  }
+  const text = e?.said || said, sound = new Int16Array(v.sound);
+  if (again(sound, text) >= 0) {
+    console.warn('kept: a reading that begins again is thrown away');
+    await drop(id);
+    return false;
+  }
+  const at = v.words && await hear(sound, text) || undefined;
+  try {
+    if (v.words) await store('s', 'readwrite', s => s.put({...v, words: at}, id));
+    await note({
+      id,
+      at: v.at,
+      size: v.sound.byteLength,
+      ...e,
+      starts: at && e?.said ? begins(text, at) : undefined,
+      fine: true
+    });
+  } catch (x) {
+    console.warn('kept:', x);
+  }
+  return true;
+}
 const count = s => s.split(' ').length;
 const begins = (said, at) => {
   let n = 0;
@@ -79,7 +116,8 @@ export async function keep(id, voice, said, sound, words) {
   try {
     const at = Date.now();
     await store('s', 'readwrite', s => s.put({at, sound, words}, id));
-    await note({id, at, size: sound.byteLength, voice, said, starts: words && begins(said, words)});
+    await note(
+        {id, at, size: sound.byteLength, voice, said, starts: words && begins(said, words), fine: true});
     let sum = 0;
     for (const e of [...index].sort((a, b) => b.at - a.at))
       if ((sum += e.size) > MOST) await drop(e.id);

@@ -57,7 +57,8 @@ export async function speak({signal, onSound, patience = 8000, ...o}) {
         e;
   } finally {
     clearTimeout(timer);
-  }
+    slow.abort();
+  }  // the line is hung up, also when the reader itself has had enough (onSound threw)
 }
 async function ask({key, model, voice, pieces, style = '', signal, onSound, onEvent}) {
   const note = style ? {annotations: [{type: 'speech_metadata', style}]} : {};

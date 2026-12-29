@@ -66,6 +66,7 @@ function unit(u, many) {
 }
 const spell = t => [...t.toUpperCase()].join(' ');
 export function plainly(t) {
+  t = t.replace(/[‐‑]/g, '-');
   t = t.replace(
       new RegExp(
           `\\b(${AFTER}\\s+)(${
@@ -87,7 +88,7 @@ export function plainly(t) {
               (m, a, b) => +a < +b ? a + ' to ' + b : m)
           .replace(/(^|[\s(:,;=])−\s?(?=\d)/g, '$1minus ');
   t = t.replace(
-      /(?<![A-Za-z\d.,])(\d[\d.,]*)\s?((?:[a-zA-Zµμ]+[23²³]?)?(?:\/[a-zA-Zµμ]+[23²³]?){0,2})(?![\w/²³])/g,
+      /(?<![A-Za-z\d.,]|[A-Za-z]-)(\d[\d.,]*)\s?((?:[a-zA-Zµμ]+[23²³]?)?(?:\/[a-zA-Zµμ]+[23²³]?){0,2})(?![\w/²³])/g,
       (m, n, u) => {
         if (!u || !m.includes(' ') && !u.includes('/') && ALONE.test(u) || ALONE.test(u) && u !== 's')
           return m;
@@ -117,6 +118,9 @@ export function plainly(t) {
       .replace(
           /([$€£]\s?)?(\d[\d,]*)\.(\d+)/g,
           (m, money, a, b) => money ? m : `${a} point ${[...b].join(' ')}`)
+      .replace(/(?<=[\p{L}\d])[-‐‑](?=\p{L})|(?<=\p{L})[-‐‑](?=\d)/gu, ' ')
+      .replace(/(?<=\p{L}{2})[-‐‑](?=\s)/gu, '')
       .replace(/\s+/g, ' ')
-      .trim();
+      .trim();  // it says a hyphen between two words now and then: "glucagon dash secreting" (heard, and 0.31
+                // s of "dash" found in the sound)
 }

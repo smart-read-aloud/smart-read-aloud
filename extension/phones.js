@@ -1,5 +1,13 @@
 // How each word of the text may sound, so that it can be found in the recording. Rough is enough: the text is
-// known, only the moment is looked for.
+// known, only the moment is looked for. How long the word finder holds on to a way the words could lie in the
+// sound. With its own narrow setting (1e-48) it lost its place at a word that sounds otherwise than expected
+// (a number, a code, a foreign name) and never came back: the marks were wrong from there on, in 119 of 362
+// sentences on 14 pages; with this one in 2 (tools/lost.mjs), as fast and with no more memory
+export const WIDE = {
+  beam: 1e-200,
+  wbeam: 1e-200,
+  pbeam: 1e-200
+};
 const RULES =
     `^pneu=N UW|^pn=N|^ps=S|^pt=T|^gn=N|^kn=N|^wr=R|^x=Z|^mn=N|tion$=SH AH N|tions$=SH AH N Z|sion$=ZH AH N|ssion$=SH AH N|tial=SH AH L|cial=SH AH L|cious=SH AH S|tious=SH AH S|geous=JH AH S|ous$=AH S|ture$=CH ER|emia$=IY M IY AH|aemia$=IY M IY AH|osis$=OW S IH S|oses$=OW S IY Z|itis$=AY T IH S|ism$=IH Z AH M|isms$=IH Z AH M Z|ology$=AA L AH JH IY|oma$=OW M AH|omas$=OW M AH Z|ectomy$=EH K T AH M IY|otomy$=AA T AH M IY|ity$=IH T IY|ine$=IY N|ines$=IY N Z|ase$=EY Z|ases$=EY Z IH Z|ate$=EY T|ated$=EY T IH D|ates$=EY T S|ic$=IH K|ical$=IH K AH L|al$=AH L|ium$=IY AH M|ia$=IY AH|ias$=IY AH Z|ae$=IY|es$=IY Z|ed$=D|le$=AH L|re$=ER|e$=|y$=IY|ies$=IY Z|hyper=HH AY P ER|hypo=HH AY P OW|thyr=TH AY R|neuro=N UH R OW|tachy=T AE K IH|brady=B R EY D IH|cyte=S AY T|chromo=K R OW M AH|eigh=EY|igh=AY|ough=AO|augh=AO|tch=CH|sch=SH|chr=K R|chl=K L|cch=K|ph=F|th=TH|sh=SH|ch=K|rrh=R|rh=R|gh=G|wh=W|qu=K W|ck=K|cc=K|sc=S K|sce=S EH|sci=S IH|ng=NG|nk=NG K|dg=JH|gg=G|ss=S|ll=L|tt=T|pp=P|bb=B|dd=D|ff=F|mm=M|nn=N|rr=R|zz=Z|ai=EY|ay=EY|au=AO|aw=AO|ea=IY|ee=IY|ei=IY|eu=UW|ew=UW|ey=IY|ie=IY|oa=OW|oe=IY|oi=OY|oy=OY|oo=UW|ou=UW|ow=OW|ue=UW|ui=UW|ae=IY|ia=IY AH|io=IY OW|iu=IY AH|ua=UW AH|uo=UW OW|ar=AA R|er=ER|ir=ER|or=AO R|ur=ER|yr=IH R|ce=S EH|ci=S IH|cy=S AY|ge=JH EH|gi=JH IH|gy=JH AY|a=AE|b=B|c=K|d=D|e=EH|f=F|g=G|h=HH|i=IH|j=JH|k=K|l=L|m=M|n=N|o=AA|p=P|q=K|r=R|s=S|t=T|u=AH|v=V|w=W|x=K S|y=IH|z=Z`
         .split('|')

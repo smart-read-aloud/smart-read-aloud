@@ -1,14 +1,14 @@
 // Finds when each word is spoken, by listening to the sound itself (lib/: SoundSwallower). The text is known,
 // only the moments are looked for. It runs on this computer and sends nothing anywhere.
 import createModule from './lib/soundswallower.web.js';
-import {speller} from './phones.js';
+import {speller, WIDE} from './phones.js';
 const RATE = 24000, jobs = [];
 let ear, spell, busy = false, now = null,
                 names = new Map();  // now: the job the ear is on; it can follow only one sound at a time
 const ready = (async () => {
   const m =
       await createModule({modelBase: new URL('lib/model/', import.meta.url).href, print() {}, printErr() {}});
-  ear = new m.Decoder({samprate: RATE, loglevel: 'FATAL'});
+  ear = new m.Decoder({samprate: RATE, loglevel: 'FATAL', ...WIDE});
   await ear.initialize();
   spell = speller(w => ear.lookup_word(w));
 })();

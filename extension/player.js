@@ -2,6 +2,7 @@
 import {speak, wav, RATE} from './gemini.js';
 import {Pauses, align, weight} from './align.js';
 import {Level} from './level.js';
+import {Again} from './again.js';
 import './choices.js';
 import * as kept from './kept.js';
 const LEAD = .05;  // the mark leaves for the page this much before the word, so that it arrives with it
@@ -32,11 +33,38 @@ const listen = m => {
 };
 const deaf = why => {
   console.warn('words:', why);
+  for (const p of [...parts.values()]) p.deaf?.();
   for (const p of live.values()) {
     p.to?.no(why);
     p.fin(p.done);
   }
 };
+const awake = (at, quiet) => {
+  let q = 0;
+  for (let i = 0; i < at.length; i++) {
+    if (at[i] < 0) continue;
+    while (q < quiet.length && quiet[q].end <= at[i]) q++;
+    const p = quiet[q];
+    if (p && at[i] > p.at - .02 && p.end - at[i] > .15) at[i] = p.end - .03;
+  }
+  return at;
+};  // no word begins in silence
+// the moments of every word in a reading that lies there whole (kept.fine), null when the ear cannot tell
+const hear = (sound, said) => new Promise(ok => {
+  const id = ++count;
+  const over = at => {
+    clearTimeout(late);
+    parts.delete(id);
+    ok(at);
+  };
+  const late = setTimeout(over, 60000, null);
+  const p = new Pauses(RATE);
+  p.add(sound);
+  parts.set(id, {deaf: () => over(null), found: m => m.done && over(m.lost ? null : awake(m.at, p.list()))});
+  listen({id, words: said.flatMap(s => s.split(' '))});
+  listen({id, sound: sound.slice()});
+  listen({id, end: true});
+});
 // ---- readings that were stopped early, by their name: Google has counted them, so they go on unheard until
 // all of them is kept; a new reading of the same text takes its sound from them meanwhile
 const live = new Map(), WAIT = 4;  // a place that will have come within so many seconds is waited for; a new
@@ -47,6 +75,7 @@ class Part {
     this.said = said;
     this.first = first;
     this.level = level;
+    this.tried = 0;
     this.w = said.map(weight);
     this.off = [];
     let n = 0;
@@ -72,11 +101,11 @@ class Part {
     this.at = null;
     this.heard = this.since = 0;
     this.sure = this.asked = this.whole = false;
-    this.map = this.of = this.to = null;
+    this.map = this.of = this.to = this.last = this.again = null;
     this.by = '';
     this.over = new Promise(ok => this.fin = ok);
-  }  // asked: Google reads it or has read it; whole: all of it is kept; of: it takes its sound from this
-     // unheard part; to: that one's side of it
+  }  // tried: how often its voice has begun again; asked: Google reads it or has read it; whole: all of it is
+     // kept; of: it takes its sound from this unheard part; to: that one's side of it
   forget() {
     if (this.of?.to?.p === this) this.of.alone();
     listen({id: this.id, drop: true});
@@ -142,16 +171,12 @@ class Part {
       });
       at = own;
     }  // the computer's voice got other words than the page has
-    const quiet = this.pauses.list();
-    let q = 0;
-    for (let i = 0; i < at.length; i++) {
-      if (at[i] < 0) continue;
-      while (q < quiet.length && quiet[q].end <= at[i]) q++;
-      const p = quiet[q];
-      if (p && at[i] > p.at - .02 && p.end - at[i] > .15) at[i] = p.end - .03;
-    }  // no word begins in silence
-    this.at = at;
+    this.at = awake(at, this.pauses.list());
     this.heard = heard;
+    if (this.last) {
+      if (this.to) this.pass();
+      return done && this.last();
+    }
     if (done) {
       this.sure = true;
       const {fin} = this;
@@ -325,13 +350,119 @@ class Part {
     if (!this.key || this.sure || !this.at) return;
     const {at, off} = this;
     let m = this.said.length - 1;
-    while (m > 0 && !(at[off[m]] >= 0 && at[off[m]] < this.heard - .4)) m--;
+    while (m > 0 && !(this.known(m) && at[off[m]] < (this.again?.sure ?? Infinity))) m--;
     if (m < 1) return;
     const said = this.said.slice(0, m);
     const all = this.bit(0, Math.round((at[off[m]] - .12) * RATE));
     const id = await kept.name(voice, said);
     await kept.keep(id, voice, said, all.buffer, at.slice(0, off[m]));
     return id;
+  }
+  // Google's voice has begun again from the first word at second z (again.js): what stands before that is
+  // good. Answers how many sentences have come whole
+  async upTo(z) {
+    this.sound = [this.bit(0, Math.round(z * RATE))];
+    this.n = this.sound[0].length;
+    this.pauses = new Pauses(RATE);
+    this.pauses.add(this.sound[0]);
+    if (!this.of) {
+      listen({id: this.id, end: true});
+      await Promise.race([
+        new Promise(ok => this.last = ok),
+        new Promise(ok => setTimeout(ok, this.unheard && !this.to ? 60000 : 3000))
+      ]);
+      parts.delete(this.id);
+    }  // the ear hears the rest of what it was given first: then it knows best where the last whole sentence
+       // ends
+    this.at = this.at?.map(t => t < z - .05 ? t : -1);
+    let m = this.said.length - 1;
+    while (m > 0 && !this.known(m)) m--;
+    return m;
+  }
+  // only its first m sentences stay, and the rest becomes a part of its own, asked for when it is nearly
+  // there; the reading goes on where it is
+  split(r, m) {
+    const i = r.parts.indexOf(this);
+    const mine = r.p === i;
+    const seg = this.segs[r.seg];
+    const p = new Part(this.said.slice(m), this.first + m, this.level);
+    const end = this.at[this.off[m]] - .12;
+    const on = mine && r.want == null;
+    const past = mine && (on ? (seg ? seg.from + audio.currentTime : this.cut) >= end : r.want >= m);
+    let k = r.want ?? r.said - this.first, n = m;
+    if (on && k <= m + 1)
+      k = m;  // past: it is beyond the good part already. The mark may have gone one sentence on over the
+              // wrong sound: what was not heard is heard now
+    p.paras = this.paras
+                  .map(x => {
+                    const rest = x.slice(n);
+                    n = Math.max(0, n - x.length);
+                    return rest;
+                  })
+                  .filter(x => x.length);
+    p.pieces = p.paras.map(x => x.join(' '));
+    p.tried = this.tried + 1;
+    r.parts.splice(i + 1, 0, p);
+    if (r.p > i) r.p++;
+    this.words = this.off[m];
+    for (const f of ['said', 'w', 'off', 'guess']) this[f] = this[f].slice(0, m);
+    this.at = this.at.slice(0, this.words);
+    this.sound = [this.bit(0, Math.round(end * RATE))];
+    this.n = this.sound[0].length;
+    this.asked = false;
+    this.done = this.sure = true;
+    this.state = 'ready';
+    while (this.segs.at(-1)?.to > end && !(on && !past && r.playing && this.segs.length - 1 === r.seg))
+      URL.revokeObjectURL(this.segs.pop().url);
+    this.cut = this.segs.at(-1)?.to || 0;
+    if (this.cut > end)
+      this.cut = this.segs.at(-1).to = this.segs.at(-1).stop =
+          end;  // the piece that is being heard may be longer: follow() stops it there
+    if (past) {
+      r.p++;
+      r.want = k - m;
+      r.seg = 0;
+      r.playing = false;
+      audio.pause();
+      p.load(r);
+    }
+    pump();
+  }
+  // answers whether the reading goes on with what was good. An unheard one keeps that, and asks for nothing
+  // more
+  async begunAgain(r, z) {
+    console.warn('the voice began again at second', z.toFixed(1));
+    const m = await this.upTo(z), t = this.to;
+    this.to = null;
+    if (t) {
+      const {p, j} = t, i = m - j, from = t.from / RATE;
+      if (i > 0 && t.from >= 0 && R?.parts.includes(p) && await p.upTo(z - from) >= i &&
+          R?.parts.includes(p)) {
+        p.split(R, i);
+        t.ok();
+      } else {
+        p.tried++;
+        t.no('the voice began again');
+      }
+    }
+    if (r.stop.signal.aborted) {
+      this.fin();
+      return true;
+    }
+    if (m) {
+      this.save(r.voice).catch(e => console.warn(e));
+      this.split(r, m);
+      return true;
+    }
+    this.tried++;
+    this.back(r);
+    if (this.tried > 1) {
+      r.why = 'voice';
+      await this.here(r);
+      return true;
+    }
+    listen({id: this.id, words: this.said.flatMap(s => s.split(' '))});
+    return false;
   }
   async load(r) {
     if (this.state !== 'new') return;
@@ -354,14 +485,15 @@ class Part {
       }  // what it was to take its sound from has failed: a reading of its own
     let had = this.from && await kept.piece(this.from).catch(() => null);
     this.key = had ? null : own;
-    had ||= await kept.get(own);
+    had ||= await kept.fine(own, this.said, hear) && await kept.get(own);
     if (R !== r) return;
     if (had?.words?.length === this.words) {
       this.at = had.words;
       this.sure = true;
     } else
       listen({id: this.id, words: this.said.flatMap(s => s.split(' '))});
-    if (!had && !r.models.length) return this.here(r);
+    if (!had && this.tried > 1) r.why = 'voice';
+    if (!had && (!r.models.length || this.tried > 1)) return this.here(r);
     if (had) {
       this.done = true;
       this.take(new Int16Array(had.sound));
@@ -376,17 +508,27 @@ class Part {
       try {
         chrome.runtime.sendMessage({type: 'spent', model}).catch(() => {});
         this.asked = true;
+        this.again = new Again(this.said);
         await speak({
           key: r.key,
           model,
           voice: r.voice,
           pieces: this.pieces,
           patience: Math.max(2500, till - Date.now()),
-          onSound: s => this.take(s)
+          onSound: s => {
+            const z = this.again.add(s);
+            if (z >= 0) throw Object.assign(new Error('the voice began again'), {z});
+            this.take(s);
+          }
         });
         await kept.keep(own, r.voice, this.said, this.bit().buffer);
         return this.end();
       } catch (e) {
+        if (e.z >= 0) {
+          if (await this.begunAgain(r, e.z)) return;
+          till = Date.now() + 8000;
+          continue;
+        }
         this.asked = false;
         if (r.stop.signal.aborted) {
           this.to?.no(e);
@@ -516,11 +658,14 @@ function follow() {  // marks the word that is spoken now, and comes back when t
     r.playing = false;
     return pump();
   }  // never stuck in silence
-  const part = r.parts[r.p];
-  const s = part.segs[r.seg];
-  const t = s.from + c;
-  const {k, w, next} = part.now(t);
-  const id = part.first + k;
+  const part = r.parts[r.p], s = part.segs[r.seg], t = s.from + c;
+  if (t >= s.stop) {
+    audio.pause();
+    r.playing = false;
+    r.seg++;
+    return pump();
+  }
+  const {k, w, next} = part.now(t), id = part.first + k;
   if (id !== r.said) {
     r.said = id;
     r.word = -1;
@@ -534,8 +679,13 @@ function follow() {  // marks the word that is spoken now, and comes back when t
   if (s.to - t < r.speed && !part.segs[r.seg + 1] && !part.more() && part.done && r.parts[r.p + 1]?.n &&
       !r.parts[r.p + 1].segs.length)
     r.parts[r.p + 1].more();
-  timer =
-      setTimeout(follow, next == null ? 60 : Math.max(10, Math.min(60, (next - LEAD - t) / r.speed * 1000)));
+  timer = setTimeout(
+      follow,
+      Math.max(
+          10,
+          Math.min(
+              60,
+              (Math.min(s.stop ?? Infinity, next == null ? Infinity : next - LEAD) - t) / r.speed * 1000)));
 }
 function go(id) {
   const r = R;
@@ -606,7 +756,7 @@ chrome.runtime.onMessage.addListener((m, _, answer) => {
     return true;
   }
 });  // stop answers whether this page may be closed; when something still comes, it says so later (rested)
-function order(m) {
+async function order(m) {
   if (m.type === 'read') {
     stop();
     let first = 0;
@@ -619,7 +769,15 @@ function order(m) {
         return m.parts.map(paras => ({paras}));
       }
     };
-    const list = cut().map(({paras, from}) => {
+    const looked = async () => {
+      for (;;) {
+        const c = cut();
+        const old = kept.all().filter(e => !e.fine && !live.has(e.id) && c.some(p => p.from?.[0] === e.id));
+        if (!old.length) return c;
+        for (const e of old) await kept.fine(e.id, e.said, hear);
+      }
+    };
+    const list = (await looked()).map(({paras, from}) => {
       const p = new Part(paras.flat(), first, level);
       p.pieces = paras.map(x => x.join(' '));
       p.paras = paras;
