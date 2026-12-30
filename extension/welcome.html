@@ -1,7 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Smart Read Aloud</title><link rel="icon" href="icon32.png">
 <style>
 :root{color-scheme:light dark;--line:color-mix(in srgb,currentColor 20%,transparent)}
-body{max-width:540px;margin:16px auto 110px;padding:0 20px;font:17px/1.5 system-ui,sans-serif}
+body{max-width:750px;margin:16px auto 110px;padding:0 20px;font:17px/1.5 system-ui,sans-serif}
 h1{display:flex;align-items:center;gap:12px;margin:0 0 10px;font-size:28px;line-height:1.2}
 h1 img{width:36px}
 h2{display:flex;align-items:center;gap:12px;margin:18px 0 2px;font-size:17px}
@@ -21,7 +21,7 @@ read-aloud-bar{bottom:20px}
 .h h2{margin:0}
 #hear svg{height:11px;margin-right:6px}
 #hear{padding:3px 10px;border:1px solid var(--line);border-radius:5px;background:none;font-size:14px;font-weight:400}
-#key{display:block;width:100%;margin:6px 0 0;padding:7px 8px;box-sizing:border-box;font:16px/1.3 system-ui,sans-serif}
+#key{display:block;width:100%;max-width:420px;margin:6px 0 0;padding:7px 8px;box-sizing:border-box;font:16px/1.3 system-ui,sans-serif}
 .note{font-size:15px;opacity:.8}
 #said:empty{display:none}
 </style>
@@ -29,9 +29,9 @@ read-aloud-bar{bottom:20px}
 <p>Click this paragraph. It reads from here, word for word, then the table:</p>
 <table><thead><tr><th></th><th>Price</th><th>Taste</th></tr></thead><tbody><tr><th>Hospital coffee</th><td>Low</td><td>Bad</td></tr><tr><th>Airport coffee</th><td>High</td><td>Bad</td></tr></tbody></table>
 <h2>On any other page</h2>
-<ol><li>Click the puzzle piece <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7s2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg><i class="to">, </i>pin Smart Read Aloud</li><li>Click the icon <img class="i" src="icon32.png" alt=""> next to it<i class="to">, </i>click a paragraph</li></ol>
+<ol><li>Click the puzzle piece <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7s2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z"/></svg> (right of the address bar)<i class="to">, </i>click the pin next to Smart Read Aloud</li><li>Click the Smart Read Aloud icon <img class="i" src="icon32.png" alt=""> (next to the puzzle piece)<i class="to">, </i>click a paragraph</li></ol>
 <section id="google"><div class="h"><h2>Google's better voices</h2><button id="hear" data-unread><svg viewBox="0 0 20 20" fill="currentColor"><path d="M5 3l12 7-12 7z"/></svg><span>Hear one</span></button></div>
-<p>You need a key (free in the US):</p>
-<ol><li><a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a><i class="to">, </i>sign in<i class="to">, </i><b>Create API key</b><i class="to">, </i>copy it</li><li>Paste it here: <input id="key" type="password" autocomplete="off" spellcheck="false" aria-label="Google key"></li></ol>
-<p id="said" role="status"></p><p class="note">Google then gets the text it reads.</p></section>
+<p>You need a Google API key (free in the US):</p>
+<ol><li>Go to <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a><i class="to">, </i>sign in<i class="to">, </i><b>Create API key</b><i class="to">, </i>copy the key</li><li>Paste the key here: <input id="key" type="password" autocomplete="off" spellcheck="false" aria-label="Google key"></li></ol>
+<p id="said" role="status"></p><p class="note">With Google's voices, the text it reads gets sent to Google.</p></section>
 <script src="welcome.js"></script><script src="choices.js"></script><script src="text.js"></script><script src="reader.js"></script></html>

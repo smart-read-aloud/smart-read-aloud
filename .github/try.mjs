@@ -45,8 +45,12 @@ function unzip() {
       $s.NameSpace('${folder}').CopyHere($s.NameSpace('${copy}').Items(), 20)`;
     execFileSync('powershell', ['-NoProfile', '-Command', shell], {stdio: 'inherit'});
   } else if (mac) {
-    execFileSync('open', ['-g', '-W', '-a', 'Archive Utility', copy]);
-    if (!fs.existsSync(folder)) execFileSync('ditto', ['-xk', copy, folder]);  // no screen to open it on
+    // The Mac's own unpacker may be open already, so the folder is waited for, not the program: it is complete when it holds every file of the zip
+    const all = execFileSync('unzip', ['-Z1', copy], {encoding: 'utf8'}).split('\n').filter((f) => f && !f.endsWith('/')).length;
+    const there = () => fs.existsSync(folder) ? fs.readdirSync(folder, {recursive: true, withFileTypes: true}).filter((f) => f.isFile()).length : 0;
+    execFileSync('open', ['-g', '-a', 'Archive Utility', copy]);
+    for (let i = 0; i < 60 && there() < all; i++) execFileSync('sleep', ['0.5']);
+    if (there() < all) execFileSync('ditto', ['-xk', copy, folder]);  // no screen to open it on
   } else {
     execFileSync('unzip', ['-q', copy, '-d', folder]);
   }
