@@ -6,7 +6,8 @@ import {Again} from './again.js';
 import {hurried, usual} from './pace.js';
 import './choices.js';
 import * as kept from './kept.js';
-const LEAD = .05;  // the mark leaves for the page this much before the word, so that it arrives with it
+const MORE = .3,
+      LEAD = .05;  // the mark leaves for the page this much before the word, so that it arrives with it
 const tell = (type, more) => chrome.runtime.sendMessage({to: 'page', type, ...more}).catch(() => {});
 const audio = new Audio();
 audio.preservesPitch = true;
@@ -107,7 +108,7 @@ class Part {
     this.heard = this.since = 0;
     this.sure = this.asked = this.whole = false;
     this.slow = new Map();
-    this.map = this.of = this.to = this.last = this.again = null;
+    this.map = this.of = this.to = this.last = this.again = this.hold = null;
     this.by = '';
     this.over = new Promise(ok => this.fin = ok);
   }  // tried: how often its voice has begun again; asked: Google reads it or has read it; whole: all of it is
@@ -229,6 +230,24 @@ class Part {
             this, k, R.asides, worth, this.sure ? this.n / RATE : this.heard - .4, paces[this.by || R.voice])
       });
     return e.all?.[i] || 1;
+  }
+  // The voice on this computer reads ";" just like a comma, so in a list nobody hears where a parenthesis
+  // ends ("pertussis toxin, AB toxin; ..."). In the middle of its silence there the player stops for MORE
+  // seconds, once each time: answers whether that is now
+  rest(k, w, t) {
+    if (!this.by || !this.at || !this.said[k].split(' ')[w]?.endsWith(';')) {
+      this.hold = null;
+      return false;
+    }
+    const n = this.off[k] + w;
+    if (!this.hold) {
+      const z = this.at.find((x, i) => i > n && x >= 0);
+      if (z == null) return false;
+      this.hold = {q: this.pauses.list().findLast(p => p.at > this.at[n] && p.end < z + .1)};
+    }
+    const h = this.hold;
+    if (!h.q || h.done || t < h.q.at + .04 || t > h.q.end - .06) return false;
+    return h.done = true;
   }
   // its pace is noted once, for the beginning of the next readings with this voice
   note() {
@@ -654,7 +673,8 @@ function pump() {  // plays the next piece as soon as it is there
 }
 audio.onpause = () => {
   const r = R;
-  if (r?.playing && !r.paused && !audio.ended && audio.src && audio.readyState > 2 && audio.paused) {
+  if (r?.playing && !r.paused && !r.rest && !audio.ended && audio.src && audio.readyState > 2 &&
+      audio.paused) {
     r.paused = true;
     tell('state', {state: 'paused'});
   }
@@ -715,6 +735,14 @@ function follow() {  // marks the word that is spoken now, and comes back when t
   if (f !== r.pace) {
     r.pace = f;
     audio.playbackRate = r.speed / f;
+  }
+  if (w >= 0 && part.rest(k, w, t)) {
+    clearTimeout(r.rest);
+    r.rest = setTimeout(() => {
+      r.rest = 0;
+      if (R === r && r.playing && !r.paused) audio.play().catch(() => {});
+    }, MORE / r.speed * 1000);
+    audio.pause();
   }
   if (part.done && part.n / RATE - t < 40 * r.speed && r.parts[r.p + 1]) r.parts[r.p + 1].load(r);
   if (s.to - t < r.speed && !part.segs[r.seg + 1] && !part.more() && part.done && r.parts[r.p + 1]?.n &&

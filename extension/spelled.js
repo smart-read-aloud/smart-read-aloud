@@ -11,6 +11,7 @@ achilles uhkileez
 aching aking
 addison addesen
 adenine addenin
+adenylate adennilate
 adenosine uhdennosine
 allosteric allestirrik
 amniotic amneeahtihk
@@ -23,7 +24,6 @@ aplastic ayplasstek
 arcuate orkyooat
 areola erreeola
 arterioles ortirreeoalz
-ascites uhsighteez
 astrocytes asstroasytz
 atenolol atennolal
 atorvastatin atawrvastattin
@@ -61,11 +61,9 @@ dengue denggea
 digitalis digitallis
 diuretic diyooretic
 duchenne dewshen
-ecchymoses ecchymoseez
 endogenous endajehnous
 erythematosus erytheematosus
 erythematous errythemmatous
-facies phayshiz
 familial famihlial
 fascial fasheal
 febrile febbryl
@@ -138,10 +136,10 @@ papule papyool
 paranasal perrenazel
 parotid puhrattihd
 patellar peteller
-pedis peddeez
 penile peanyl
 perianal perreeaynal
 perinatal perranaytal
+pertussis per tussiss
 petechiae peteeki
 petechial petekeaal
 phenobarbital feenobarbital
@@ -167,7 +165,6 @@ somatostatin somattostaten
 somnolent somnoluhnt
 spina spighna
 splanchnic ssplangknic
-stapes staypeez
 streptococci streptukokseye
 striae stryee
 succinylcholine sukssanylcholeen
@@ -175,8 +172,6 @@ symphysis simpfesis
 syncope ssinkepe
 talus taylus
 technetium tehkneeshiam
-teres terriz
-testes tessteez
 thenar theenar
 theophylline theoffilen
 threonine threeneen
@@ -191,7 +186,6 @@ troponin tropponan
 ulnar uhlner
 urease yureeays
 vancomycin vanco mycin
-varices verrusiz
 ventricular ventrihkcular
 venules vehnyewls
 vesicles vezekalz
@@ -200,6 +194,27 @@ vitiligo vytalygo
 wegener weggenur
 xanthine xantheen
 `;
+// Latin and Greek words written -es and said -eez (menses, meninges, cortices, thromboses): the voice says
+// nearly all of them like "lenses". Their ending is spelled out for it the way everyday words write it
+// (agencies, policies, energies): "-eez" sounds right too, but pulls the stress to the end. By its kind where
+// the ending shows it, so that also a word nobody has tried is right, and one by one where it does not. The
+// ordinary words that end alike (doses, services, changes, slides) keep theirs
+const EEZ = [
+  [
+    /(?<=^(?!(?:over|under|mega|primr|[a-z]*(?:cl|p|o)|gluc|fruct|lact|malt|sucr|dextr|cellul)oses|(?:over|under|mega)doses)[a-z]{3,})oses$/,
+    'ohcies'
+  ],
+  [/(?<=[a-z]st)ases$/, 'issies'],
+  [/(?<=^(?:ind|(?:neo)?cort|matr|vert|append|ap|var|forn|hel|vort|cod))ices$/, 'icies'],
+  [/(?<=(?:menin|phalan|laryn|pharyn|salpin))ges$/, 'gies'], [/(?<=[a-z]{2})itides$/, 'ittidies'],
+  [/(?<=[a-z]{3})oides$/, 'oydeez'], [/(?<=[a-z]{3}my)ces$/, 'ceez'], [/(?<=cent)eses$/, 'eecies']
+];
+const OWN = Object.fromEntries(
+    'menses mencies,herpes herpies,feces feecies,faeces feecies,teres teeries,stapes staypies,testes testies,tabes taybies,pubes pubies,facies fayshies,ascites uhsighties,crises crycies,calyces calycies,cervices cervisees,radices raydicies,matrices maytricies,anastomoses uhnastomohcies,phyllodes philohdies,comedones commidohnies,lentigines lentijjinies,impetigines impetidjinies,pyogenes pyahjeneez,monocytogenes monocytahjeneez,fomites foamities,acnes acnies,talipes tallipies,fauces fawcies,ixodes icksohdies,sarcoptes sarcopties,irides irridies,epididymides epididdymideez,coccidioides cocksiddyoydeez,strongyloides stronjiloydeez,entheses enthicies,epiphyses epifficies,meninges mininjies'
+        .split(',')
+        .map(x => x.split(' ')));
+const eez = l =>
+    l.endsWith('es') && (OWN[l] || EEZ.reduce((a, [r, to]) => a || r.test(l) && l.replace(r, to), '')) || '';
 let all;
 const list = () => all ||= new Map(LIST.trim().split('\n').filter(Boolean).map(l => {
   const i = l.indexOf(' ');
@@ -209,7 +224,8 @@ const list = () => all ||= new Map(LIST.trim().split('\n').filter(Boolean).map(l
 const one = w => {
   const m = list();
   const l = w.toLowerCase();
-  const s = m.get(l) || (/[^s]s$/.test(l) && m.get(l.slice(0, -1)) ? m.get(l.slice(0, -1)) + 's' : '');
+  const s =
+      m.get(l) || eez(l) || (/[^s]s$/.test(l) && m.get(l.slice(0, -1)) ? m.get(l.slice(0, -1)) + 's' : '');
   return s && (/^\p{Lu}/u.test(w) ? s[0].toUpperCase() + s.slice(1) : s);
 };
 export const spelled = t => t.replace(/(?<![\p{L}\p{N}'’])\p{L}{4,}(?![\p{L}\p{N}])/gu, w => one(w) || w);

@@ -60,6 +60,17 @@ export async function speak({signal, onSound, patience = 8000, ...o}) {
     slow.abort();
   }  // the line is hung up, also when the reader itself has had enough (onSound threw)
 }
+// Words these voices do not say right every time as they are written: "menses" was "MEN-siz", like "lenses",
+// in 4 of 10 places of real readings. Such a word goes out as its sounds between slashes, the way Google's
+// guide to these voices describes (aistudio.google.com, developer guide: "replace or follow the word with its
+// International Phonetic Alphabet spelling inside /slashes/"). The page, the marking and what is kept have
+// the page's own word. Only words that were heard wrong stand here
+const SOUNDS = {
+  menses: 'ˈmɛnsiːz'
+};
+export const sounded = t => t.replace(
+    /(?<![\p{L}\p{N}\/'’-])\p{L}{4,}(?![\p{L}\p{N}\/'’-])/gu,
+    w => Object.hasOwn(SOUNDS, w.toLowerCase()) ? `/${SOUNDS[w.toLowerCase()]}/` : w);
 async function ask({key, model, voice, pieces, style = '', signal, onSound, onEvent}) {
   const note = style ? {annotations: [{type: 'speech_metadata', style}]} : {};
   const res = await fetch(URL_, {
@@ -71,7 +82,8 @@ async function ask({key, model, voice, pieces, style = '', signal, onSound, onEv
       stream: true,
       response_format: {type: 'audio'},
       generation_config: {speech_config: [{voice}]},
-      input: [{type: 'user_input', content: [{type: 'text', text: pieces.join('\n\n'), ...note}]}]
+      input:
+          [{type: 'user_input', content: [{type: 'text', text: pieces.map(sounded).join('\n\n'), ...note}]}]
     }),
   });
   if (!res.ok) {
