@@ -65,6 +65,15 @@ globalThis.ReadAloudText ||=
         [/(\d)-wks?\b/g, '$1-week'], [/(\d)-yrs?\b/g, '$1-year'],
         [/(\d(?:st|nd|rd|th))\s?\/\s?(?=\d{1,2}(?:st|nd|rd|th)\b)/g, '$1 or ']
       ];
+      // a number up to 99 in a name, as a word: with digits alone Google's voice still said "one comma
+      // twenty-five"
+      const DIGITS =
+          'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'
+              .split(' ');
+      const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+      const NAMED = n => !/^\d+$/.test(n) ? n :
+          +n < 20                         ? DIGITS[+n] :
+                                            TENS[(n / 10 | 0) - 2] + (n % 10 ? '-' + DIGITS[n % 10] : '');
       const FULL = [
         [/(^|[\s(\[“"—–-])(?:e\.\s?g\.|eg\b\.?),?/g, '$1for example,'],
         [/(^|[\s(\[“"—–-])(?:i\.\s?e\.|ie\b\.?),?/g, '$1that is,'],
@@ -85,7 +94,7 @@ globalThis.ReadAloudText ||=
         // reading): a doctor says "one twenty-five", "t nine twenty-two", "200 per cubic millimeter"
         [
           /(?<![\p{L}\d.,])(\d{1,2}[′']?)((?:,\d{1,2}[′']?)+)(?=[-‐‑]\(?\p{L}|\(\p{L})/gu,
-          (_, a, b) => a + b.replace(/,/g, ' ')
+          (_, ...n) => (n[0] + n[1]).split(',').map(x => NAMED(x)).join(' ')
         ],
         [
           /(?<!\p{L})t\((\d{1,2}|[XY])\s?[;,]\s?(\d{1,2}|[XY])\)(?:\(([pq][\d.]*)\s?[;,]\s?([pq][\d.]*)\))?/gu,
@@ -2351,10 +2360,15 @@ globalThis.ReadAloudText ||=
         const heading = b => /^H[1-6]$/.test(b.el.tagName) ||
             (b.kind === 'text' && b.map.length &&
              getComputedStyle(b.map[0][0].parentElement).fontWeight >= 600 && !/[.!?:]$/.test(b.text));
+        const cited = () => {
+          let k = bs.length - 1;
+          while (k > keep && bs[k].kind === 'text' && bs[k].link > .9) k--;
+          return k < bs.length - 1 && bs[k].kind === 'text' && SOURCES.test(bs[k].text);
+        };  // a link under "References" is a source, however long its title is
         let junk = false;
         while (bs.length > keep) {
           const b = bs.at(-1);
-          if (RIGHTS.test(b.text) && words(b.text) < 40 || linky(b))
+          if (RIGHTS.test(b.text) && words(b.text) < 40 || linky(b) || cited())
             junk = true;
           else if (!(heading(b) ||
                      junk && b.kind === 'text' && b.el.tagName !== 'LI' && words(b.text) < 8 &&

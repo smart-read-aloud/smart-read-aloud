@@ -622,6 +622,40 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Phonon (lib/phonon): the runtime phonon-tts 0.10.2 (MIT or Apache 2.0) and the model phonon-31m-en with the voices Preston and Zoey (Apache 2.0), by Gradium. https://huggingface.co/gradium/phonon-31m-en . The license texts lie beside the files. One change of ours, marked in worker.js: on Windows the graphics chip is asked for without a wish.
 
+==== lib/kokoro: the voices Heart and Michael. The Apache License 2.0 that is named here lies beside the files (lib/kokoro/LICENSE-APACHE-2.0.txt) ====
+
+Kokoro-82M (lib/kokoro/model, voices, tokenizer.json) by hexgrad, Apache License 2.0, https://huggingface.co/hexgrad/Kokoro-82M , in the ONNX form with word times by onnx-community, https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX-timestamped . Changed by us: the weights are cut into files of up to 16 MB, in the order in which they are read; the numbers are the same. Of its voices two are here, af_heart (Heart) and am_michael (Michael).
+
+misaki by hexgrad, Apache License 2.0, https://github.com/hexgrad/misaki : its two lists of American English words are part of words.txt, together with the pronunciations of the NCI Dictionary of Cancer Terms (National Cancer Institute, public domain) and words added by us; sounds.js and ways.js follow its rules, written anew in JavaScript and changed.
+
+Sayso (lib/kokoro/sayso) by rednaSander, Apache License 2.0, https://huggingface.co/rednaSander/sayso : guesses how a word is said that stands in no list. Unchanged.
+
+ways-data.js: which of its ways a word is said in a sentence. Learned from Google's homograph data (Apache License 2.0, https://github.com/google-research-datasets/WikipediaHomographData ), MedQA and MedMCQA (both MIT); none of their sentences is in it.
+
+onnxruntime-web 1.31.1 (lib/kokoro/ort) by Microsoft, https://github.com/microsoft/onnxruntime . The parts it is made of: lib/kokoro/ort/ThirdPartyNotices.txt. Its own license:
+
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ==== lib/model/en-us/dict.txt: the CMU Pronouncing Dictionary, https://github.com/cmusphinx/cmudict ====
 
 Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.

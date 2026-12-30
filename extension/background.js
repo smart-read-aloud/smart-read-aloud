@@ -22,10 +22,47 @@ const keys = async () => Object.fromEntries((await chrome.commands.getAll()).map
 // what was chosen. Without a key of one's own a voice on this computer reads, and nothing is sent anywhere;
 // with one, Google's
 const chosen = async () => {
-  const {key, ...s} = await local.get(['key', 'voice', 'speed', 'place', 'color']);
-  const v = s.voice || 'Charon';
-  return {...DEF, ...s, voice: key ? v : ReadAloudChoices.stand(v), keyed: !!key};
+  const {key, chip, ...s} =
+      await local.get(['key', 'voice', 'back', 'stars', 'speed', 'place', 'color', 'chip']);
+  const C = ReadAloudChoices;
+  if (s.back && !await spent()) {
+    Object.assign(s, {voice: s.back, back: null});
+    await local.set({voice: s.voice, back: null});
+  }
+  const {out} = await used();
+  const v = s.voice || (key ? 'Charon' : C.first);
+  const set = {...DEF, ...s, voice: key ? v : C.stand(v), keyed: !!key, picked: !!s.voice};
+  const own = C.mac[set.voice];
+  const mute = C.fails(C.stand(set.voice), chip, set.speed);
+  const by = own || MODELS.every(x => out[x]) ? C.stand(set.voice, mute) : '';
+  return {
+    ...set,
+    mute,
+    by: by === set.voice ? '' : by,
+    why: own ? mute : 'limit',
+    test: !C.known(chip),
+    able: C.known(chip) && !mute
+  };
+};  // mute: why the voice that is given sounds cannot read here, now or later as a stand-in; by: who reads
+    // instead of the chosen one, and why; test: nothing is known about the chip; able: it has shown that it
+    // is fast enough at this speed
+// A voice on this computer that is taken while Google's readings of the day are used up is for that day: back
+// is the voice of before, and it reads again as soon as there are new ones. Taken with readings left, it was
+// a choice and stays
+async function take(v) {
+  const {key, voice = 'Charon', back} = await local.get(['key', 'voice', 'back']);
+  const {mac} = ReadAloudChoices;
+  const was = back || voice;
+  await local.set({voice: v, back: key && mac[v] && !mac[was] && await spent() ? was : null});
+  if (ReadAloudChoices.signs[v]) await local.remove('chip');
+}  // taken by hand, a voice that was too slow here is tried again
+// used up, for each of Google's two models: it has refused for the day, or was asked as often as Google once
+// said it may be. spent: the better one is
+const empty = async () => {
+  const u = await used(), {limits} = await local.get('limits');
+  return MODELS.map(m => !!u.out[m] || u.n[m] >= limits?.[m]);
 };
+const spent = async () => (await empty())[0];
 
 // ---- opening the bar
 async function start(tab, how, text) {
@@ -50,8 +87,18 @@ async function begin(id, how) {
   const set = await chosen();
   say(id, {type: 'start', how, set, keys: await keys()});
   await player();
-  if (!set.keyed) chrome.runtime.sendMessage({to: 'player', type: 'wake'}).catch(() => {});
-}  // without a key the computer's voice is sure to be needed: it wakes up while a paragraph is being chosen
+  await near(set);
+}
+// a voice on this computer is sure to be needed (it was chosen, there is no key, or today's readings are used
+// up): it wakes up while a paragraph is being chosen
+async function near(set) {
+  set ||= await chosen();
+  if (ReadAloudChoices.mac[set.voice] || (await empty()).every(x => x))
+    chrome.runtime
+        .sendMessage(
+            {to: 'player', type: 'wake', voice: ReadAloudChoices.stand(set.voice, set.mute), test: set.test})
+        .catch(() => {});
+}
 // a PDF: no extension may read Chrome's own viewer, but Chrome lets one show PDFs itself. That is switched on
 // for one moment, while this tab loads its file anew
 const viewer = on =>
@@ -179,7 +226,10 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
         models: !key || ReadAloudChoices.mac[set.voice] ? [] : MODELS.filter(x => !u.out[x])
       });
     } else if (m.type === 'do') {
-      if (m.save) await local.set(m.save);
+      if (m.save?.voice)
+        await take(m.save.voice);
+      else if (m.save)
+        await local.set(m.save);
       if (!m.what || await reading() !== tab) return true;
       if (!await there()) return {gone: true};
       const sent = chrome.runtime.sendMessage({...m, to: 'player'});
@@ -197,6 +247,14 @@ chrome.runtime.onMessage.addListener((m, from, answer) => {
           u.n[m.model] = (u.n[m.model] || 0) + 1;
         await local.set({count: u});
       });
+    else if (m.type === 'chip')
+      await local.set({
+        chip: {each: m.each, none: m.none, till: Date.now() + (m.hours || 168) * 36e5}
+      });  // what the player saw: it counts for a week
+    else if (m.type === 'near') {
+      if (await there()) await near();
+    } else if (m.type === 'chosen')
+      return await chosen();
     else if (m.type === 'closed')
       gone(tab);
     else if (m.type === 'rested') {

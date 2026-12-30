@@ -72,15 +72,28 @@ about five hours later. Decaffeinated coffee is not free of it either: a cup hol
 
 const {downloads, folder} = unzip();
 await until(() => fs.existsSync(path.join(folder, 'manifest.json')));
-let size = -1;  // Windows goes on copying after the command has returned
+// Windows goes on copying after the command has returned: the folder is complete when it holds as much as the
+// list of files at the end of the zip says
+function promised() {
+  const b = fs.readFileSync(zip);
+  const end = b.lastIndexOf(Buffer.from('PK\x05\x06', 'latin1'));
+  let sum = 0;
+  for (let left = b.readUInt16LE(end + 10), at = b.readUInt32LE(end + 16); left--;) {
+    sum += b.readUInt32LE(at + 24);
+    at += 46 + b.readUInt16LE(at + 28) + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32);
+  }
+  return sum;
+}
 const sizeOf = dir => fs.readdirSync(dir, {recursive: true, withFileTypes: true})
                           .reduce((n, f) => n + (f.isFile() ? fs.statSync(path.join(f.parentPath, f.name)).size : 0), 0);
+const whole = promised();
+let size = 0;
 await until(async () => {
-  const before = size;
   size = sizeOf(folder);
-  await nap(1000);
-  return size === before;
-}, 180000);
+  return size === whole;
+}, 900000);
+check('everything in the zip is unpacked', size === whole, `${size} of ${whole} bytes`);
+const both = fs.existsSync(path.join(folder, 'lib', 'kokoro'));  // Heart and Michael are in it
 const manifest = JSON.parse(fs.readFileSync(path.join(folder, 'manifest.json')));
 check('the folder from the zip holds the extension itself, no second folder in it', manifest.name === 'Smart Read Aloud');
 console.log(`     version ${manifest.version}, ${(size / 1e6).toFixed(1)} MB, ${os.type()} ${os.release()}, ${os.cpus().length} x ${os.cpus()[0]?.model}`);
@@ -193,6 +206,11 @@ try {
   const one = await read(first, 'p >> nth=0');
   check('a click reads it out, to the end', one.spoke && one.done, JSON.stringify(one));
   tell(one);
+  // Heart needs a graphics chip that is fast enough; where there is none Zoey reads
+  const adapter = await first.evaluate(async () => !!await navigator.gpu?.requestAdapter());
+  const voice = await bar(first, '#voice');
+  check('in the right voice', both ? voice === 'Zoey' || adapter && voice === 'Heart' : voice === 'Preston', voice);
+  console.log(`     ${voice} read, ${adapter ? 'with' : 'without'} a graphics chip`);
 
   // ---- any other page: the icon is pressed, then a paragraph
   const page = await all.newPage();
@@ -211,7 +229,7 @@ try {
   const settings = await all.newPage();
   await settings.goto(`chrome-extension://${id}/options.html`);
   const voices = await until(() => settings.evaluate(() => [...document.querySelector('#voice').options].map(o => o.value).join()));
-  check('the settings offer the two voices of the computer', voices === 'Preston,Zoey', voices);
+  check('the settings offer the voices of the computer', voices === (both ? 'Heart,Michael,' : '') + 'Preston,Zoey', voices);
   await picture(settings, 'settings');
   const info = await extensions.evaluate(id => chrome.developerPrivate.getExtensionInfo(id), id);
   const errors = [...info.manifestErrors, ...info.runtimeErrors].map(e => e.message);

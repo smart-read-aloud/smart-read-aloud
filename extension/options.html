@@ -13,16 +13,19 @@ dd{margin:0;font-weight:600}
 button{padding:6px 14px;cursor:pointer}
 .side{display:flex;gap:8px}
 #hear{min-width:88px}
+#star{padding:6px 10px}
+#star svg{display:block;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round}
+#star.on svg{fill:currentColor}
 .colors{display:flex;gap:12px;margin:10px 0 12px}
 .colors label{margin:0;cursor:pointer}
 .colors input{position:absolute;opacity:0;pointer-events:none}
 .colors span{display:block;width:32px;height:32px;border-radius:50%;background:linear-gradient(90deg,var(--s) 50%,var(--w) 50%);outline:2px solid transparent;outline-offset:3px}
 .colors :checked+span{outline-color:currentColor}
 .colors :focus-visible+span{outline-color:#2f7fd0}
-body:not(.free) .why,.free .keyed,#said:empty{display:none}
+body:not(.free) .why,.free .keyed,#said:empty,#back:empty{display:none}
 </style>
 <h1>Settings</h1>
-<section><label for="voice">Voice</label><div class="side"><select id="voice"></select><button id="hear">Listen</button></div><p class="note keyed">Listening to a sample does not count as a reading.</p></section>
+<section><label for="voice">Voice</label><div class="side"><select id="voice"></select><button id="star" class="keyed"><svg viewBox="0 0 20 20" width="18" height="18"><path d="M10 2.6l2.3 4.7 5.2.7-3.8 3.6.9 5.1-4.6-2.5-4.6 2.5.9-5.1L2.5 8l5.2-.7z"/></svg></button><button id="hear">Listen</button></div><p class="note" id="back"></p><p class="note keyed">Listening to a sample does not count as a reading.</p></section>
 <section><h2 id="mark">Marking color</h2><div class="colors" role="radiogroup" aria-labelledby="mark"></div><p id="try">This is how the sentence and the spoken word are marked.</p></section>
 <section><h2>Shortcuts</h2><dl id="keys"></dl><button id="change">Change shortcuts</button></section>
 <section class="keyed"><h2>Readings today</h2><p id="used"></p><p class="note">A reading is up to about 500 words. Hearing the same text again in the same voice does not count. When they are used up, a voice on your <span class="here">Mac</span> goes on, without a limit.</p></section>

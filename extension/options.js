@@ -12,14 +12,35 @@ keyField($('#key'), $('#said'), show);
 document.querySelectorAll('.here').forEach(x => x.textContent = C.here);
 // the voice, with Google's own sample of it; while one plays, another voice in the list is heard at once
 async function show(keyed) {
-  const v = (await local.get('voice')).voice || 'Charon';
+  const {voice: v, back, stars = [], by, why} = await chrome.runtime.sendMessage({type: 'chosen'});
+  $('#back').textContent = back ?
+      `Google's free readings are used up for today. ${back} reads again when there are new ones.` :
+      by && why === 'slow' ?
+      `This ${C.here} is too slow for ${v} at the speed that is set. ${by} reads instead.` :
+      by && why === 'chip' ? `${v} did not start on this ${C.here}. ${by} reads instead.` :
+                             '';
   document.body.classList.toggle('free', !keyed);
-  $('#voice').innerHTML = Object.entries(keyed ? C.voices : C.mac)
-                              .map(([n, is]) => `<option value="${n}">${n}, ${is}</option>`)
-                              .join('');
-  $('#voice').value = keyed ? v : C.stand(v);
+  const all = Object.entries(keyed ? C.voices : C.mac);
+  const line = ([n, is]) => `<option value="${n}">${n}, ${is}</option>`;
+  const top = keyed ? all.filter(([n]) => stars.includes(n)) : [];
+  $('#voice').innerHTML = top.length ?
+      `<optgroup label="Favorites">${top.map(line).join('')}</optgroup><optgroup label="All voices">${
+          all.filter(x => !top.includes(x)).map(line).join('')}</optgroup>` :
+      all.map(line).join('');
+  $('#voice').value = v;
+  const on = stars.includes(v);
+  $('#star').classList.toggle('on', on);
+  $('#star').title = on ? `Take ${v} off your favorites` : `Make ${v} a favorite`;
+  $('#star').setAttribute('aria-pressed', on);
 }
 await show(!!s.key);
+chrome.storage.onChanged.addListener(async c => {
+  if (c.voice || c.back || c.stars || c.chip) show(!!(await local.get('key')).key);
+});  // taken or starred here or in the bar
+$('#star').onclick = async () => {
+  const v = $('#voice').value, {stars = []} = await local.get('stars');
+  local.set({stars: stars.includes(v) ? stars.filter(x => x !== v) : [...stars, v]});
+};
 const sound = new Audio();
 const on = () => {
   $('#hear').textContent = sound.paused || sound.ended ? 'Listen' : 'Stop';
@@ -33,8 +54,8 @@ const play = () => {
 };
 sound.onplay = sound.onpause = sound.onended = on;
 $('#hear').onclick = () => sound.paused || sound.ended ? play() : sound.pause();
-$('#voice').onchange = e => {
-  local.set({voice: e.target.value});
+$('#voice').onchange = async e => {
+  await chrome.runtime.sendMessage({type: 'do', save: {voice: e.target.value}});
   if (!sound.paused) play();
 };
 // the marking color, shown on a line of text exactly as on a page

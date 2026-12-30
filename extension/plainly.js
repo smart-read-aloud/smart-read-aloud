@@ -66,7 +66,9 @@ function unit(u, many) {
       (e ? (/[2²]/.test(e[2]) ? 'square ' : 'cubic ') : '') + w + (many && !/hertz$/.test(w) ? 's' : '');
 }
 const spell = t => [...t.toUpperCase()].join(' ');
-export function plainly(t) {
+// own: for a voice that gets sounds (Kokoro): no other spellings, and a hyphen stays, because sounds.js says
+// what it means
+export function plainly(t, own) {
   t = t.replace(/[‐‑]/g, '-');
   t = t.replace(
       new RegExp(
@@ -114,14 +116,15 @@ export function plainly(t) {
                    n + (c ? ' ' + c.toUpperCase() : '') + (k ? ' ' + k : '') + (plus ? ' positive ' : ''))
           .replace(/ positive (?=[\s,.;:)]|$)/g, ' positive');
   t = t.replace(/\b(?!ITS\b|ILL\b)([B-DF-HJ-NP-TV-XZI][B-DF-HJ-NP-TV-XZ]{2})\b/g, m => spell(m));
-  return spelled(t.replace(/\b([A-Z][a-z]?)(?:\+{1,2}|⁺)(?=[\s,.;]|$)/g, '$1 plus')
-                     .replace(/\s?%/g, ' percent')
-                     .replace(
-                         /([$€£]\s?)?(\d[\d,]*)\.(\d+)/g,
-                         (m, money, a, b) => money ? m : `${a} point ${[...b].join(' ')}`)
-                     .replace(/(?<=[\p{L}\d])[-‐‑](?=\p{L})|(?<=\p{L})[-‐‑](?=\d)/gu, ' ')
-                     .replace(/(?<=\p{L}{2})[-‐‑](?=\s)/gu, '')
-                     .replace(/\s+/g, ' ')
-                     .trim());  // it says a hyphen between two words now and then: "glucagon dash secreting"
-                                // (heard, and 0.31 s of "dash" found in the sound)
+  t = t.replace(/\b([A-Z][a-z]?)(?:\+{1,2}|⁺)(?=[\s,.;]|$)/g, '$1 plus')
+          .replace(/\s?%/g, ' percent')
+          .replace(
+              /([$€£]\s?)?(\d[\d,]*)\.(\d+)/g,
+              (m, money, a, b) => money ? m : `${a} point ${[...b].join(' ')}`);
+  return own ? t.replace(/\s+/g, ' ').trim() :
+               spelled(t.replace(/(?<=[\p{L}\d])[-‐‑](?=\p{L})|(?<=\p{L})[-‐‑](?=\d)/gu, ' ')
+                           .replace(/(?<=\p{L}{2})[-‐‑](?=\s)/gu, '')
+                           .replace(/\s+/g, ' ')
+                           .trim());  // it says a hyphen between two words now and then: "glucagon dash
+                                      // secreting" (heard, and 0.31 s of "dash" found in the sound)
 }

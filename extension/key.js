@@ -20,10 +20,14 @@ export function keyField(field, said, then = () => {}) {
       return tell(
           !r || r.status >= 500 ? 'Google cannot be reached. Try again later.' :
                                   'Google did not accept this key.');
-    let {key: had, voice} = await local.get(['key', 'voice']);
-    if (!voice || !had && ReadAloudChoices.mac[voice])
-      voice = 'Charon';  // whoever brings a first key wants to hear Google's voices
-    await local.set({key, voice});
+    let {key: had, voice, back} = await local.get(['key', 'voice', 'back']);
+    const other = key !== had;
+    if (other && back)
+      voice = back;
+    else if (!voice || !had && ReadAloudChoices.mac[voice])
+      voice = 'Charon';  // whoever brings a first key wants to hear Google's voices; and another key has
+                         // readings of its own
+    await local.set({key, voice, ...(other && {back: null, count: null})});
     tell(`Key saved. ${voice} reads now.`);
     then(true);
   };

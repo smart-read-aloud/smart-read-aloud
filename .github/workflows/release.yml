@@ -16,29 +16,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: cd extension && zip -X -q -9 -r ../smart-read-aloud.zip .
+      - run: node .github/small.mjs extension small && cd small && zip -X -q -9 -r ../smart-read-aloud-small.zip .
       - uses: actions/upload-artifact@v7
         with:
           name: zip
-          path: smart-read-aloud.zip
+          path: smart-read-aloud*.zip
+          compression-level: 0
   try:
     needs: zip
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        zip: [smart-read-aloud, smart-read-aloud-small]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
       - uses: actions/download-artifact@v8
         with:
           name: zip
       - run: npm install --no-save playwright-core@1.66.1
-      - run: node .github/try.mjs smart-read-aloud.zip pictures
+      - run: node .github/try.mjs ${{ matrix.zip }}.zip pictures
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures-${{ matrix.os }}
+          name: pictures-${{ matrix.os }}-${{ matrix.zip }}
           path: pictures
   release:
     if: inputs.release
@@ -50,9 +55,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          sparse-checkout: extension/manifest.json
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           name: zip
       - run: |
           version=$(node -p "require('./extension/manifest.json').version")
-          gh release create "v$version" smart-read-aloud.zip --title "$version" --notes "Download smart-read-aloud.zip, then follow the steps on the front page."
+          gh release create "v$version" smart-read-aloud.zip smart-read-aloud-small.zip --title "$version" --notes "Download smart-read-aloud.zip, then follow the steps on the front page."

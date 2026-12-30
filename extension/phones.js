@@ -66,7 +66,7 @@ const TENS = '  twenty thirty forty fifty sixty seventy eighty ninety'.split(' '
 const below = n => n < 20 ? ONES[n] :
     n < 100               ? TENS[Math.floor(n / 10)] + (n % 10 ? ' ' + ONES[n % 10] : '') :
                             ONES[Math.floor(n / 100)] + ' hundred' + (n % 100 ? ' ' + below(n % 100) : '');
-const count = n => n < 1000 ? below(n) :
+export const count = n => n < 1000 ? below(n) :
     n < 1e6 ? below(Math.floor(n / 1000)) + ' thousand' + (n % 1000 ? ' ' + below(n % 1000) : '') :
     n < 1e9 ? count(Math.floor(n / 1e6)) + ' million' + (n % 1e6 ? ' ' + count(n % 1e6) : '') :
               [...String(n)].map(c => ONES[c]).join(' ');
@@ -102,8 +102,9 @@ const NTH = {
   nine: 'ninth',
   twelve: 'twelfth'
 };
-const nth = t => t.replace(/\S+$/, w => NTH[w] || (w.endsWith('y') ? w.slice(0, -1) + 'ieth' : w + 'th'));
-const SIGN = {
+export const nth = t =>
+    t.replace(/\S+$/, w => NTH[w] || (w.endsWith('y') ? w.slice(0, -1) + 'ieth' : w + 'th'));
+export const SIGN = {
   '&': 'and',
   '+': 'plus|positive',
   '=': 'equals|is',

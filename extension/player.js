@@ -6,21 +6,40 @@ import {Again} from './again.js';
 import {hurried, usual} from './pace.js';
 import './choices.js';
 import * as kept from './kept.js';
-const MORE = .3,
-      LEAD = .05;  // the mark leaves for the page this much before the word, so that it arrives with it
+const MORE = .3, LEAD = .05, AHEAD = 25, REST = 4, WARY = 4,
+      PATIENCE = 12;  // the mark leaves for the page this much before the word, so that it arrives with it.
+                      // AHEAD: seconds of sound that lie ready with Kokoro; REST: minutes without a sound,
+                      // then it gives its memory back. WARY: seconds without a sound from Google, then the
+                      // voice that would stand in wakes up; PATIENCE: seconds it may take for that
 const tell = (type, more) => chrome.runtime.sendMessage({to: 'page', type, ...more}).catch(() => {});
 const audio = new Audio();
 audio.preservesPitch = true;
 const hush = new Audio(URL.createObjectURL(new Blob([wav([new Int16Array(RATE)])], {type: 'audio/wav'})));
 hush.loop = true;  // silence: wakes the speakers or earbuds at the click, while Google is still answering, so
                    // the first word is neither late nor cut off
-const mac = () => Promise.all([import('./mac.js'), import('./plainly.js'), import('./text.js')])
-                      .then(([a, b]) => ({
-                              ...a,
-                              ...b
-                            }));  // the voice on this computer: fetched only when it is needed, so an
-                                  // ordinary start does not wait for it
-let R = null;                     // the reading: { parts, p, seg, speed, want, playing, paused }
+let own = null;
+const mac = () =>
+    Promise.all([import('./mac.js'), import('./plainly.js'), import('./text.js')]).then(([a, b]) => own = {
+      ...a,
+      ...b
+    });  // the voices on this computer: fetched only when they are needed, so an ordinary start does not wait
+         // for them. own: they are there
+const chip = m => chrome.runtime.sendMessage({type: 'chip', ...m}).catch(() => {});
+const rouse = (x, v, test) => x.wake(v, test).then(
+    a => {
+      if (test && a?.each) chip({each: a.each});
+    },
+    e => {
+      if (e.message === x.NONE) chip({none: true});
+      throw e;
+    });  // what waking it showed about the graphics chip is remembered (background.js)
+const ready = r => mac().then(x => rouse(x, ReadAloudChoices.stand(r.voice, r.mute), r.test)).catch(() => {});
+const wary = r => {
+  clearTimeout(r.wary);
+  r.wary = setTimeout(() => R === r && ready(r), WARY * 1000);
+};  // Kokoro takes 2 to 3 s to wake, on a busy computer 10 and more: begun at the first sign of trouble, that
+    // time is over when it has to read
+let R = null;  // the reading: { parts, p, seg, speed, want, playing, paused }
 
 // ---- the ear: a worker that finds the moment of every word (words.js)
 const parts = new Map();
@@ -109,7 +128,7 @@ class Part {
     this.sure = this.asked = this.whole = false;
     this.slow = new Map();
     this.map = this.of = this.to = this.last = this.again = this.hold = null;
-    this.by = '';
+    if (!this.made) this.by = '';
     this.over = new Promise(ok => this.fin = ok);
   }  // tried: how often its voice has begun again; asked: Google reads it or has read it; whole: all of it is
      // kept; of: it takes its sound from this unheard part; to: that one's side of it
@@ -145,7 +164,7 @@ class Part {
     const p = this.done ?
         null :
         this.pauses.list().findLast(p => p.at > Math.max(this.cut + (this.segs.length ? 1.5 : .7), past));
-    const to = this.done ? this.n / RATE : p ? (p.at + p.end) / 2 : 0;
+    const to = this.done || this.made ? this.n / RATE : p ? (p.at + p.end) / 2 : 0;
     if (to - this.cut < .05) return false;
     this.seg(to);
     return true;
@@ -231,11 +250,11 @@ class Part {
       });
     return e.all?.[i] || 1;
   }
-  // The voice on this computer reads ";" just like a comma, so in a list nobody hears where a parenthesis
-  // ends ("pertussis toxin, AB toxin; ..."). In the middle of its silence there the player stops for MORE
-  // seconds, once each time: answers whether that is now
+  // Preston and Zoey read ";" just like a comma, so in a list nobody hears where a parenthesis ends
+  // ("pertussis toxin, AB toxin; ..."). In the middle of its silence there the player stops for MORE seconds,
+  // once each time: answers whether that is now
   rest(k, w, t) {
-    if (!this.by || !this.at || !this.said[k].split(' ')[w]?.endsWith(';')) {
+    if (!this.by || this.made || !this.at || !this.said[k].split(' ')[w]?.endsWith(';')) {
       this.hold = null;
       return false;
     }
@@ -273,12 +292,15 @@ class Part {
       return fail(r, 'voice', e.message);
     }
     if (R !== r) return;
-    const own = this.paras.map(p => p.map(m.plainly));
+    this.by = ReadAloudChoices.stand(r.voice, r.mute);
+    if (ReadAloudChoices.signs[this.by]) return this.apart(r);
+    const by = this.by;
+    const own = this.paras.map(p => p.map(t => m.plainly(t)));
     const spoken = own.flat().map(s => s.split(' '));
     this.reset();
     this.state = 'loading';
     this.key = null;
-    this.by = ReadAloudChoices.stand(r.voice);
+    this.by = by;
     this.map = spoken.flatMap(
         (s, k) => ReadAloudText.pair(this.said[k].split(' '), s).map(i => i < 0 ? -1 : this.off[k] + i));
     listen({id: this.id, words: spoken.flat()});
@@ -297,6 +319,123 @@ class Part {
       return this.here(r, true);
     }
   }  // Chrome has lost the graphics chip, say: once more with a new voice (mac.js), from the same sentence
+  // Kokoro makes its sound only some 3.6 times as fast as it is heard, so the end of a long part would be
+  // ready far too late. This one is taken apart into parts of a sentence or two (a heading goes with what
+  // follows it), and feed() has them made one by one
+  apart(r) {
+    const i = r.parts.indexOf(this), k = r.p === i ? r.want ?? 0 : 0, out = [];
+    let g = null, n = 0;
+    this.paras.forEach(p => p.forEach((t, j) => {
+      if (!g || n >= 40 && !(j && t.length < 25)) {
+        out.push(g = {paras: [], ends: []});
+        n = 0;
+      }
+      if (!j || !g.paras.length) g.paras.push([]);
+      g.paras.at(-1).push(t);
+      g.ends.push(j === p.length - 1);
+      n += t.length;
+    }));
+    let first = this.first;
+    const list = out.map(({paras, ends}) => {
+      const p = new Part(paras.flat(), first, this.level);
+      first += p.said.length;
+      return Object.assign(p, {paras, pieces: paras.map(x => x.join(' ')), ends, by: this.by, made: 'no'});
+    });
+    this.forget();
+    r.parts.splice(i, 1, ...list);
+    if (r.p === i) {
+      const j = list.findLastIndex(p => p.first <= this.first + k);
+      r.p = i + j;
+      if (r.want != null) r.want = this.first + k - list[j].first;
+    } else if (r.p > i)
+      r.p += list.length - 1;
+    return feed(r);
+  }
+  async make(r, left) {
+    this.made = 'now';
+    this.state = 'loading';
+    const quit = new AbortController();
+    r.making = {part: this, quit};
+    let m, since, watch;
+    try {
+      m = await mac();
+      if (!await Promise.race([
+            rouse(m, this.by, r.test).then(() => true),
+            this.by === r.voice && r.picked ?
+                new Promise(() => {}) :
+                new Promise(
+                    ok => setTimeout(ok, ((this.by === r.voice ? 8 : PATIENCE) + left / r.speed) * 1000))
+          ]))
+        throw Object.assign(new Error('not awake in time'), {late: true});
+      if (r.test && !r.took) {
+        if (behind(r, m, true)) throw new Error('too slow');
+        r.able = true;
+      }
+      since = Date.now();
+      watch = setInterval(() => {
+        if (R !== r || r.playing || r.paused)
+          since = Date.now();
+        else if (Date.now() - since > 8000) {
+          clearInterval(watch);
+          tooSlow(r, m, Math.max(m.each(), 46 / r.speed));
+        }
+      }, 500);
+      const said = this.said.map(t => m.plainly(t, true));
+      const map = said.flatMap(
+          (s, k) => ReadAloudText.pair(this.said[k].split(' '), s.split(' '))
+                        .map(i => i < 0 ? -1 : this.off[k] + i));
+      this.at = new Float32Array(this.words).fill(-1);
+      this.sure = true;
+      await m.make({
+        voice: this.by,
+        said: said.map((t, k) => ({t, end: this.ends[k]})),
+        soon: r.parts[r.p] === this && !r.playing,
+        speed: r.speed,
+        left,
+        signal: AbortSignal.any([r.stop.signal, quit.signal]),
+        onSound: (s, at) => {
+          since = Date.now();
+          if (behind(r, m)) return;
+          const from = this.n / RATE;
+          at.forEach((t, i) => {
+            const w = map[i];
+            if (t >= 0 && w >= 0 && this.at[w] < 0) this.at[w] = from + t;
+          });
+          this.take(s);
+        }
+      });
+      if (R !== r) return;
+      if (quit.signal.aborted) {
+        this.reset();
+        this.made = 'no';
+        return;
+      }
+      this.made = 'yes';
+      this.end();
+    } catch (e) {
+      if (R !== r) return;
+      if (!r.slow && !e.late && e.message !== m?.NONE) console.warn('Kokoro:', e);
+      if (!e.late) m?.sleep();
+      this.fails = e.late || r.slow || e.message === m?.NONE ? 2 : (this.fails || 0) + 1;
+      this.back(r);
+      if (this.fails < 2) {
+        this.made = 'no';
+        return;
+      }
+      r.mute = r.slow ? 'slow' : e.late ? 'late' : 'chip';
+      if (ReadAloudChoices.signs[r.voice]) r.why = r.mute;
+      for (const p of r.parts)
+        if (p.made === 'no' || p === this) {
+          p.made = undefined;
+          p.state = 'new';
+          p.by = '';
+        }
+    } finally {
+      clearInterval(watch);
+    }
+  }  // once more with a new worker (Chrome has lost the graphics chip, say); if that fails too, Preston or
+     // Zoey reads what is not made yet. late: it stands in for Google and would keep them waiting; it goes on
+     // waking, for the next text. watch: awake, and 8 s without a sound while they wait
   // what has come so far is dropped; the reading goes on from the sentence it is at
   back(r) {
     if (!this.n) return;
@@ -328,7 +467,7 @@ class Part {
     if (some && (all || more && more !== some)) await kept.drop(some);
     if (live.get(this.key) === this) live.delete(this.key);
     this.forget();
-    if (!live.size && !R) chrome.runtime.sendMessage({type: 'rested'}).catch(() => {});
+    rested();
   }
   known(k) {
     const t = this.at?.[this.off[k]];
@@ -515,6 +654,7 @@ class Part {
     return false;
   }
   async load(r) {
+    if (this.made) return feed(r);
     if (this.state !== 'new') return;
     this.state = 'loading';
     listen({worth: [...new Set(this.said.flatMap(s => s.split(' ')))].filter(w => !worth.has(w))});
@@ -551,6 +691,7 @@ class Part {
       return this.end();
     }
     let till = Date.now() + 8000;
+    wary(r);
     for (let tries = 0;;
          tries++) {  // till: no sound from Google by then, and the voice on this computer reads
       const model = r.models[0];
@@ -567,16 +708,21 @@ class Part {
           pieces: this.pieces,
           patience: Math.max(2500, till - Date.now()),
           onSound: s => {
+            wary(r);
             const z = this.again.add(s);
             if (z >= 0) throw Object.assign(new Error('the voice began again'), {z});
             this.take(s);
           }
         });
+        clearTimeout(r.wary);
         await kept.keep(own, r.voice, this.said, this.bit().buffer);
         return this.end();
       } catch (e) {
+        if (e instanceof TypeError) ready(r);
         if (e.z >= 0) {
+          clearTimeout(r.wary);
           if (await this.begunAgain(r, e.z)) return;
+          wary(r);
           till = Date.now() + 8000;
           continue;
         }
@@ -613,32 +759,116 @@ class Part {
           await new Promise(ok => setTimeout(ok, 1500));
         if (this.n) {
           till = Date.now() + 8000;
+          const m = await this.upTo(this.n / RATE);
+          if (R !== r) return this.fin();
+          if (m) {
+            clearTimeout(r.wary);
+            this.save(r.voice).catch(e => console.warn(e));
+            return this.split(r, m);
+          }
           this.back(r);
           listen({id: this.id, words: this.said.flatMap(s => s.split(' '))});
         }
-      }
+      }  // the line broke off: the sentences that have come whole are heard and kept, the rest is a part of
+         // its own; while they are heard, the voice that stands in wakes up
     }
   }
 }
+// has the small parts made (apart), one at a time: the one that is wanted now, then as many as are heard
+// within AHEAD seconds. After a jump what is being made for later is broken off (the piece the chip is at has
+// to end: up to 2 s)
+async function feed(r) {
+  if (r.feeding) {
+    const p = r.parts[r.p];
+    if (p.made === 'no' && r.making && r.making.part !== p) r.making.quit.abort();
+    return;
+  }
+  r.feeding = true;
+  heard = Date.now();
+  try {
+    while (R === r) {
+      let t = r.playing ? -audio.currentTime - (r.parts[r.p].segs[r.seg]?.from || 0) : 0;
+      let next = null;
+      for (let i = r.p; i < r.parts.length && t < AHEAD * r.speed; i++) {
+        const p = r.parts[i];
+        if (!p.made) {
+          if (p.state === 'new') p.load(r);
+          break;
+        }
+        if (p.made === 'no') {
+          next = p;
+          break;
+        }
+        t += p.n / RATE;
+      }
+      if (!next) return;
+      await next.make(r, Math.max(0, t));
+    }
+  } finally {
+    r.feeding = false;
+  }
+}
+// Can Kokoro not keep up here? Looked at only while nothing is heard: before the first word after two pieces
+// (after one when it is far off, at once when the chip was just tried: sure), later when the sound has run
+// out. Then Preston or Zoey reads on from the same sentence, and for two hours, or until the voice is taken
+// by hand, they read from the start at this speed. A chip that has shown that it can (able) was only busy: it
+// always gets the second piece, and the next text begins with Kokoro again; only when that text has to be
+// given away as well, within ten minutes, the two hours begin
+function behind(r, m, sure) {
+  const l = r.took ||= [];
+  l.push(m.each());
+  if (r.playing || r.paused) return false;
+  const each = sure || l.length > 1 ? Math.min(...l.slice(-2)) : r.able ? 0 : l[0] * .75;
+  if (!ReadAloudChoices.fails('Heart', {each, till: Infinity}, r.speed)) return false;
+  tooSlow(r, m, each);
+  return true;
+}
+function tooSlow(r, m, each) {
+  r.slow = true;
+  if (!r.able || Date.now() - localStorage.getItem('gave') < 6e5) chip({each, hours: 2});
+  localStorage.setItem('gave', Date.now());
+  m.sleep('too slow');
+}  // noted outside this page, which is closed with the bar
+// nothing is read, nothing is still to be kept, and Kokoro sleeps: this page may be closed (background.js)
+const rested = () => {
+  if (!live.size && !R && !own?.awake()) chrome.runtime.sendMessage({type: 'rested'}).catch(() => {});
+};
 function fail(r, why, more) {
   if (R !== r) return;
+  clearTimeout(r.wary);
   hush.pause();
   r.failed = why;
   tell('state', {state: 'error', why, more: String(more || '').slice(0, 200)});
 }
+// Kokoro on a busy computer: it begins, and goes on after a stop, only when the sound that is there outlasts
+// the making of the next piece (67 sounds with what every piece costs on top, 87 where the chip has little to
+// spare (cut.js, room), and some more to be safe); else it would stop again after its first words
+const lasts = (r, part) => {
+  let t = -(part.segs[r.seg]?.from ?? part.cut) - (r.skip || 0), i = r.p;
+  for (; r.parts[i]?.made; i++) {
+    t += r.parts[i].n / RATE;
+    if (r.parts[i].made !== 'yes') break;
+  }
+  return !r.parts[i]?.made || t / r.speed >= own.each() * .107;
+};
 function pump() {  // plays the next piece as soon as it is there
   const r = R;
   if (!r || r.paused || r.playing) return;
   const part = r.parts[r.p];
+  const wait = () => {
+    r.calm = false;
+    tell('state', {state: 'waiting'});
+  };
   if (r.want != null) {
     const s = part.start(r.want);
-    if (r.want && !s.sure) return tell('state', {state: 'waiting'});
+    if (r.want && !s.sure) return wait();
     const t = r.want ? s.t : 0;
-    if (part.cut <= t + .01 && !part.more(t + .01)) return tell('state', {state: 'waiting'});
+    if (part.cut <= t + .01 && !part.more(t + .01)) return wait();
     r.seg = Math.max(0, part.segs.findLastIndex(x => x.from <= t + .01));
     r.skip = Math.max(0, t - part.segs[r.seg].from - .04);
     r.want = null;
   }
+  if (part.made && part.n && !r.calm && !lasts(r, part)) return wait();
   if (!part.segs[r.seg]) part.more();
   const s = part.segs[r.seg];
   if (!s) {
@@ -652,13 +882,13 @@ function pump() {  // plays the next piece as soon as it is there
       r.over = true;
       return tell('state', {state: 'done'});
     }
-    return tell('state', {state: 'waiting'});
+    return wait();
   }
   if (r.by !== part.by) {
     r.by = part.by;
     tell('voice', {by: r.by, why: r.why});
   }
-  r.playing = true;
+  r.playing = r.calm = true;
   r.pace = 1;
   since = Date.now();
   audio.src = s.url;
@@ -744,7 +974,10 @@ function follow() {  // marks the word that is spoken now, and comes back when t
     }, MORE / r.speed * 1000);
     audio.pause();
   }
-  if (part.done && part.n / RATE - t < 40 * r.speed && r.parts[r.p + 1]) r.parts[r.p + 1].load(r);
+  if (part.made)
+    feed(r);
+  else if (part.done && part.n / RATE - t < 40 * r.speed && r.parts[r.p + 1])
+    r.parts[r.p + 1].load(r);
   if (s.to - t < r.speed && !part.segs[r.seg + 1] && !part.more() && part.done && r.parts[r.p + 1]?.n &&
       !r.parts[r.p + 1].segs.length)
     r.parts[r.p + 1].more();
@@ -763,7 +996,7 @@ function go(id, still) {
   const r = R;
   if (!r) return;
   id = Math.max(0, Math.min(id, r.total - 1));
-  r.playing = false;
+  r.playing = r.calm = false;
   audio.pause();
   r.over = false;
   if (still) {
@@ -812,6 +1045,7 @@ function stop() {
   const r = R;
   R = null;
   if (!r) return;
+  heard = Date.now();
   r.stop.abort();
   audio.pause();
   audio.removeAttribute('src');
@@ -826,13 +1060,17 @@ chrome.runtime.onMessage.addListener((m, _, answer) => {
     sample(m, answer);
     return true;
   }
-  if (m.type === 'wake') return void mac().then(x => x.wake()).catch(() => {});
+  if (m.type === 'wake') {
+    heard = Date.now();
+    return void mac().then(x => rouse(x, m.voice, m.test)).catch(() => {});
+  }
   const done = line = line.then(() => order(m)).catch(e => console.warn(e));
   if (m.what === 'stop') {
-    done.then(() => answer(!live.size));
+    done.then(() => answer(!live.size && !own?.awake()));
     return true;
   }
-});  // stop answers whether this page may be closed; when something still comes, it says so later (rested)
+});  // stop answers whether this page may be closed. When something still comes, or Kokoro is awake (some 3
+     // to 10 s to start: it stays for the next page), it says so later (rested)
 async function order(m) {
   if (m.type === 'read') {
     stop();
@@ -877,9 +1115,13 @@ async function order(m) {
       paused: false,
       playing: false,
       by: null,
-      why: 'limit'
+      why: ReadAloudChoices.signs[m.voice] && m.mute || 'limit',
+      mute: m.mute,
+      picked: m.picked,
+      test: m.test,
+      able: m.able
     };
-    if (!m.models.length && !list[0].from) mac().then(x => x.wake()).catch(() => {});
+    if (!m.models.length && !list[0].from) ready(R);
     tell('state', {state: 'waiting'});
     hush.play().catch(() => {});
     go(m.at || 0);
@@ -917,3 +1159,14 @@ async function order(m) {
     return stop();
 }
 listen({warm: true});  // the ear is ready before the first sound comes
+let heard = Date.now();
+setInterval(() => {
+  if (R?.playing && !R.paused && R.parts.some(p => p.made) || R?.feeding)
+    heard = Date.now();
+  else if (own?.awake() && Date.now() - heard > REST * 60000) {
+    own.sleep();
+    rested();
+  }
+}, 20000);  // the bar stays open while somebody works on the next question: Kokoro does not hold 600 MB for
+            // that, nor while Google's voice reads. The mouse on the page wakes it again (background.js,
+            // near)
