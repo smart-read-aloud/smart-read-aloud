@@ -274,8 +274,13 @@ function parts(tok, next, before) {
   if (s) return {lead, tail, list: s.split(' ').map(w => ({w}))};
   if (/^(?:[A-Za-z]\.){2,}$/.test(t))
     return {lead, tail, list: [{w: t.replace(/\./g, '').toUpperCase(), spell: true}]};
-  if (/^[A-Za-z']+(?:-[A-Za-z']+)+$/.test(t) && (has(t) || has(t.toLowerCase())))
-    return {lead, tail, list: [{w: t, whole: has(t) ? t : t.toLowerCase()}]};
+  const one = t.replace(/–/g, '-');
+  if (/^[A-Za-z']+(?:-[A-Za-z']+)+$/.test(one) && (has(one) || has(one.toLowerCase())))
+    return {
+      lead,
+      tail,
+      list: [{w: one, whole: has(one) ? one : one.toLowerCase()}]
+    };  // a name in two parts that stands in the list as one, also with the long dash between them
   const out = [], owed = GREAT.test(t) && before?.match(COIN);
   if (COIN.test(t) && GREAT.test(next || '')) t = t.slice(1);
   const space = /\d|\//.test(t);
