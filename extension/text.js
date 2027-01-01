@@ -15,7 +15,23 @@ globalThis.ReadAloudText ||= (() => {
 
   // ---- symbols a voice would skip or misread. The four signs of comparison are said by their names, as they
   // are read off a page: "less than or equal to 5", never "at most 5"
+  const SEX = {'♀': 'female', '♂': 'male'};
+  const ALONE =
+      /^(?:with|without|and|or|of|in|on|at|aged?|who|whose|that|than|greater|less|more|most|equal|equally|under|over|to|vs|versus|are|is|was|were|have|has|had|may|can|should|only|after|before|during|from|as|but|not|between|usually|often|typically|present|develop)$/i;
   const SAY = [
+    [
+      /([♀♂])[\uFE0E\uFE0F]?\s*(?::|\/(?=\s*[♀♂][\uFE0E\uFE0F]?\s+ratio))\s*([♀♂])[\uFE0E\uFE0F]?/gu,
+      (_, a, b) => `${SEX[a]} to ${SEX[b]}`
+    ],
+    [
+      /([♀♂])[\uFE0E\uFE0F]?(?:(\s*)(\p{L}+(?!\p{L})))?/gu,
+      (_, a, gap = '', w = '') => SEX[a] + (w && !ALONE.test(w) ? ' ' : 's' + (w && ' ')) + w
+    ],  // "female infants", "more common in males"
+    [/(?<=[\p{L}\p{N})⁺⁻+%])(?=[↑⬆⇑↓⬇⇓])/gu, ' '],  // "BP↑" is two words
+    [
+      /(?<=[\p{L}\p{N})])(?<!\b(?:if|when|is|are|be|and|or|with|of|no|an?|the))\s*([↑⬆⇑↓⬇⇓])\uFE0F?\s+(?=(?:can|could|may|might|will|would|is|are|was|were|causes?|leads?|results?|occurs?|produces?|triggers?)\b)/giu,
+      (_, a) => /[↑⬆⇑]/.test(a) ? ' increase ' : ' decrease '
+    ],  // "BP ↑ may cause headache": a rise does something
     [/[↑⬆⇑]{2,}\uFE0F?\s*/g, 'greatly increased '],
     [/[↓⬇⇓]{2,}\uFE0F?\s*/g, 'greatly decreased '], [/[↑⬆⇑]\uFE0F?\s*/g, 'increased '],
     [/[↓⬇⇓]\uFE0F?\s*/g, 'decreased '], [/\s*[→⟶➔➜➞➡⇒⟹]\uFE0F?\s*/g, arrow],
@@ -576,13 +592,17 @@ globalThis.ReadAloudText ||= (() => {
           .replace(/[✗✘]/g, 'no')
           .replace(/[.;,:]$/, '')
           .replace(
-              /(increased|decreased) (\p{Lu})(?=\p{Ll}+(?![\p{Ll}+⁺]))/gu,
-              (_, a, c) => a + ' ' + c.toLowerCase())
+              /(increased|decreased) (\p{Lu}[\p{L}\p{N}]*)(?![\p{L}\p{N}+⁺])/gu,
+              (_, a, w) => a + ' ' + (wordy(w) ? w[0].toLowerCase() + w.slice(1) : w))
           .trim();
+  const wordy = w => /^\p{Lu}\p{Ll}+$/u.test(w) && !/^[B-DF-HJ-NP-TV-XZ][b-df-hj-np-tv-xz]{2,}$/.test(w) &&
+      (w.length > 2 ||
+       /^(?:A[mnst]|B[ey]|D[eo]|E[tx]|Go|He|I[fnst]|M[ey]|No|O[fhknr]|So|To|U[ps]|We)$/.test(
+           w));  // a word, no short form: "Ig", "Hb", "Hct" and "GnRH" keep their capital, or they are not
+                 // known any more and are said as "ig"
   const low = t => {
     const w = t.match(/^[\p{L}\p{N}]+/u)?.[0] || '';
-    return /^\p{Lu}\p{Ll}+$/u.test(w) && !/^(?:[-–]\p{Lu}|[+⁺])/u.test(t.slice(w.length)) ||
-            /^A (?=\p{Ll})/u.test(t) ?
+    return wordy(w) && !/^(?:[-–]\p{Lu}|[+⁺])/u.test(t.slice(w.length)) || /^A (?=\p{Ll})/u.test(t) ?
         t[0].toLowerCase() + t.slice(1) :
         t;
   };
