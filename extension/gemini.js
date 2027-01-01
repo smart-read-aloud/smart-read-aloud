@@ -66,8 +66,16 @@ export async function speak({signal, onSound, patience = 8000, ...o}) {
 // International Phonetic Alphabet spelling inside /slashes/"). The page, the marking and what is kept have
 // the page's own word. Only words that were heard wrong stand here
 const SOUNDS = {
-  menses: 'ˈmɛnsiːz'
-};
+  menses: 'ˈmɛnsiːz',
+  sequelae: 'sɪˈkwɛliː',
+  embryonal: 'ɛmˈbraɪənəl',
+  escherichia: 'ˌɛʃəˈrɪkiə',
+  cotyledons: 'ˌkɑtəˈliːdənz',
+  oocysts: 'ˈoʊəsɪsts',
+  debrided: 'dɪˈbriːdɪd',
+  gastroschisis: 'ɡæˈstrɑskəsɪs',
+  pointes: 'pwɔnt'
+};  // words these voices say wrong as written and right as sounds
 export const sounded = t => t.replace(
     /(?<![\p{L}\p{N}\/'’-])\p{L}{4,}(?![\p{L}\p{N}\/'’-])/gu,
     w => Object.hasOwn(SOUNDS, w.toLowerCase()) ? `/${SOUNDS[w.toLowerCase()]}/` : w);

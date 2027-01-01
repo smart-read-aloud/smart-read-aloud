@@ -48,6 +48,11 @@ globalThis.ReadAloudText ||= (() => {
         '';
     if (left && BODY.test(goal))
       return ' to ';  // "tumor → surface of the liver": it goes there, it does not cause it
+    const then = tidy(right).split(/[→⟶➔➜➞➡⇒⟹]|[;.:](?=\s|$)/)[0];
+    const acts =
+        /^(?:may|can|could|will|is|are|causes|leads|results|reduces|inhibits|activates|stimulates|prevents|blocks|produces|triggers|raises|lowers|stops|allows|impairs|promotes|(?:in|de)creases(?!\s+(?:in|of)\b))\s+\p{L}/iu;
+    if (left && acts.test(then)) return ', which ';
+    if (left && (clause(then) || /^(?:\S+\s+){1,6}?causes\s+(?!of\b)\p{L}/iu.test(then))) return ', so ';
     return /^(?:cultures?|tests?|testing|biops(?:y|ies)|smears?|stains?|swabs?|scans?|screens?|screening|levels?|titers?|scores?|counts?|age|imaging|mri|ct|x-rays?|ultrasound|ultrasonography)$/i
                 .test(end) ||
             /[<>≤≥=]\s*\d[^,]*$/.test(left) || end && DESCRIBES.test(end) ?
@@ -583,7 +588,10 @@ globalThis.ReadAloudText ||= (() => {
   };
   const cap = t => /^[a-zà-ÿ](?!\p{Ll}*\p{Lu})/u.test(t) ? t[0].toUpperCase() + t.slice(1) : t;
   const and = (a, long) => {
-    const c = long || a.some(x => /[,:]/.test(x)) || a.length === 2 && a.some(x => words(x) > 9) ? ';' : ',';
+    const c = long || a.some(x => /[,:]/.test(x)) ||
+            a.length === 2 && (a.some(x => words(x) > 9) || words(a[0]) + words(a[1]) > 13) ?
+        ';' :
+        ',';
     return a.length < 2 ?
         a.join('') :
         a.length < 3 && c === ',' ?
@@ -600,9 +608,12 @@ globalThis.ReadAloudText ||= (() => {
       let c = 0;
       for (const cell of tr.cells) {
         while (out[r][c]) c++;
-        for (let y = 0; y < Math.max(1, cell.rowSpan) && r + y < rows.length; y++)
+        let n = 1;
+        while (n < (cell.rowSpan || rows.length) && rows[r + n]?.parentElement === tr.parentElement)
+          n++;  // over how many rows it stands: never beyond its own part of the table
+        for (let y = 0; y < n; y++)
           for (let x = 0; x < Math.max(1, cell.colSpan); x++)
-            out[r + y][c + x] = {cell, again: y > 0 || x > 0, above: y > 0, from: r};
+            out[r + y][c + x] = {cell, again: y > 0 || x > 0, above: y > 0, from: r, over: n};
         c += Math.max(1, cell.colSpan);
       }
     });
@@ -740,6 +751,13 @@ globalThis.ReadAloudText ||= (() => {
     };
     walk(cell);
     flush();
+    if (!inList)
+      for (const p of out.filter(
+               p => p.names && !p.sub.length && !p.li && words(p.text) < 15 && !/[.!?]$/.test(p.text) &&
+                   !number(p.text)))
+        p.sub.push(...out.splice(
+            out.indexOf(p) + 1, p.names));  // "Inadequate weight gain" over its points, "Excessive weight
+                                            // gain" over others: each names what stands under it
     return out.length === 2 && !out.some(p => p.li) && !out[0].sub.length && !/\d|:$/.test(out[0].text) &&
             number(out[1].text) ?
         [{text: `${out[0].text} ${out[1].text}`, sub: out[1].sub}] :
@@ -1136,7 +1154,25 @@ globalThis.ReadAloudText ||= (() => {
       }
       alone();
     }
+    const reach = new Map();
+    const close = k => {
+      for (const [key, g] of [...reach].sort((a, b) => b[1].from - a[1].from))
+        if (g.last < k) {
+          reach.delete(key);
+          body.push({
+            el: rows[g.from],
+            to: rows[g.last],
+            shared: g.rows,
+            label: '',
+            head: g.head,
+            cells: g.cells,
+            own: new Set(
+                [...g.rows.filter(r => r.silent).flatMap(r => [...r.own]), ...g.cells.map(c => c.cell)])
+          });
+        }
+    };
     for (; i < rows.length; i++) {
+      close(i);
       const c = one(i);
       const wide = c.length === 1 && cols > 1;
       const t = wide ? text(c[0]) : '';
@@ -1187,11 +1223,27 @@ globalThis.ReadAloudText ||= (() => {
           if (head?.[k] && !p.h.includes(head[k])) p.h.push(head[k]);
           return;
         }
-        if (x.above &&
+        if (x.over > 1 &&
             out[i].some(
-                (y, j) => j && y.above && y.from === x.from && y.cell.rowSpan === x.cell.rowSpan &&
-                    words(text(y.cell)) > 6))
-          return;
+                (y, j) => j && y.cell && y.from === x.from && y.over === x.over && words(text(y.cell)) > 6)) {
+          const key = `${x.from} ${x.over}`;
+          if (!x.above && !reach.has(key) &&
+              new Set(out.slice(i, i + x.over).map(r => r[0]?.cell ? text(r[0].cell) : '').filter(Boolean))
+                      .size > 1)
+            reach.set(key, {
+              from: i,
+              last: i + x.over - 1,
+              head: head?.slice(1).some(Boolean) && head,
+              cells: [],
+              rows: []
+            });
+          const g = reach.get(key), q = g?.cells.at(-1);
+          if (g && !x.above)
+            q?.cell === x.cell ?
+                head?.[k] && !q.h.includes(head[k]) && q.h.push(head[k]) :
+                g.cells.push({cell: x.cell, h: head?.[k] ? [head[k]] : [], p: points(x.cell)});
+          if (g || x.above) return;
+        }
         cells.push({cell: x.cell, h: head?.[k] ? [head[k]] : [], p: points(x.cell)});
       });  // a long cell that reaches down over several rows is said once, together with what reaches down
            // beside it
@@ -1209,24 +1261,33 @@ globalThis.ReadAloudText ||= (() => {
         }));
         continue;
       }
-      const last = body.findLast(r => !r.gone);
-      const shared =
-          head && gaps && last?.label && !text(first) && cells.some(c => text(c.cell)) ? last.label : '';
+      const last = body.findLast(r => !r.gone && !r.shared);
+      const shared = head && gaps && last?.label && !(first && text(first)) && cells.some(c => text(c.cell)) ?
+          last.label :
+          '';
       if (shared && last.cells)
         for (let k = 0; k < cells.length && !text(cells[k].cell); k++) {
           const up = last.cells.find(c => c.h.join() === cells[k].h.join());
           if (up?.p.length) cells[k] = {...cells[k], p: up.p};
         }  // a name beside the first of several rows holds for the empty places under it; a line of its own
            // ends it
-      body.push({
+      const row = {
         el: rows[i],
         label: shared ||
             (first ? nameOf(first.querySelector('p,div,li') ? whole(first).join(', ') : text(first)) : ''),
         cells,
         head: head?.slice(1).some(Boolean) && head,
         own
-      });
-    }
+      };
+      const beside = [...reach.values()].filter(g => g.from <= i && i <= g.last);
+      for (const g of beside) g.rows.push(row);
+      if (beside.some(g => g.from === i))
+        row.at = [first, ...cells.map(c => c.cell)].filter(c => c?.parentElement === rows[i]);
+      if (beside.length && !cells.some(c => text(c.cell)))
+        Object.assign(row, {gone: true, silent: true, cells: []});
+      body.push(row);
+    }  // silent: it has nothing of its own, its name is said with what it shares
+    close(Infinity);
     for (const t of after) foot(t);
     return {
       rows,
@@ -1343,12 +1404,15 @@ globalThis.ReadAloudText ||= (() => {
                                               w + 's' :
                             one(w));
   };
+  const CLINGS =
+      /^\s+(?!(?:is|are|was|were|be|has|have|had|do|does|can|could|may|might|must|should|will|would|greater|less|more|fewer|higher|lower|equal|increased|decreased|elevated|reduced|at|in|on|of|for|with|without|to|and|or|by|from|than|plus|minus|about|approximately|due|after|before|during|within|between|above|below|over|under|when|while|if|unless|until|that|which|who|as|not|no|but|then|per|via|versus|vs|leading|\p{L}{2,}s?\s+(?:the|an?|in)\b)(?![\p{L}\d]))\p{Ll}{3,}/u;
   function explained(t, S) {
     const tight = [...S.short].some(([k, s]) => {
       const m = !s.said && t.match(formOf(k));
       return m &&
           (/[/+-]/.test(t[m.index + m[1].length - 1] || '') ||
            /^(?:[/+-]|[,;]\s)/.test(t.slice(m.index + m[0].length)) ||
+           CLINGS.test(t.slice(m.index + m[0].length)) ||
            [...S.short].some(([x]) => x !== k && t.startsWith(' ' + x, m.index + m[0].length)));
     });
     for (const [k, s] of S.short)
@@ -1435,13 +1499,26 @@ globalThis.ReadAloudText ||= (() => {
       p.sub.forEach(q => seek(q, c));
     };
     // an AND or OR that the table writes between two points joins just these two
+    const last = t => {
+      const m = t.match(/^(.*?)[\s,;]*\b(and|or)$/i);
+      return m && m[2] === 'OR' &&
+              (S.short.has('OR') ||
+               /\b(?:the|an?|in|of|to|from|at|by|for|with|into|per|adjusted|unadjusted|crude|pooled)$/i.test(
+                   m[1])) ?
+          null :
+          m;
+    };
+    const first = t => {
+      const m = t.match(/^(and|or)\b[\s,;]+(.+)$/i);
+      return m && m[1] === 'OR' && (S.short.has('OR') || /^[(\[]?(?:is |of )?[\d.=<>≤≥]/.test(m[2])) ?
+          null :
+          m;
+    };  // "in the OR" is the operating room, "OR 2.5" an odds ratio
     const join = ps => {
       const got = [];
       let c = '';
       for (const p of ps) {
-        let t = sign(tidy(unmarked(p.text)));
-        let end = t.match(/^(.*?)[\s,;]*\b(and|or)$/i);
-        let start = t.match(/^(and|or)\b[\s,;]+(.+)$/i);
+        let t = sign(tidy(unmarked(p.text))), end = last(t), start = first(t);
         if (/^(and|or)$/i.test(t)) {
           c = t.toLowerCase();
           continue;
@@ -1449,18 +1526,43 @@ globalThis.ReadAloudText ||= (() => {
         if (start) {
           c = start[1].toLowerCase();
           t = start[2];
-          end = t.match(/^(.*?)[\s,;]*\b(and|or)$/i);
+          end = last(t);
         }
         got.push({t: end ? end[1] : t, sub: p.sub, c: got.length ? c : '', el: p.el});
         c = end ? end[2].toLowerCase() : '';
       }
-      return got.map(p => ({t: put(low(sayPoint(p.t))), c: p.c, sub: join(p.sub), el: p.el}))
-          .filter(p => p.t || p.sub.length);
+      const all = got.map(p => ({t: put(low(sayPoint(p.t))), c: p.c, sub: join(p.sub), el: p.el}))
+                      .filter(p => p.t || p.sub.length);
+      const ones = ps.some(p => Number.isNaN(p.x)) ? [] : all.filter(pairish);
+      if (ones.length && (ones.length * 2 < all.length || all.length < 2))
+        for (const p of ones) p.pair = true;
+      return all;
     };
+    if (row.shared) {
+      const rs = row.shared;
+      const all = S.body.filter(r => r.head === row.head && !r.shared && !r.line).every(r => rs.includes(r));
+      const names = [...new Map(rs.filter(r => r.label).map(r => [r.label, r])).values()];
+      const n = names.length || rs.length;
+      const heard = rs.every(r => !r.gone);
+      const much = n > 5 || words(names.map(r => r.label).join(' ')) > 14;
+      const count = ['', '', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] || n;
+      const by = t => S.by && words(S.by) < 4 && /^([IVX]{1,4}|\d{1,3}\p{L}?|\p{Lu})$/u.test(t) ?
+          `${low(S.by)} ${t}` :
+          t;  // their names, when they are few and short or not said yet; else "all of these", "the last
+              // three"
+      for (const r of names)
+        if (r.gone) once(written.get(r.label) || r.label);
+      const short = !names.length || heard && (much || all && n > 2);
+      row.at = [...(short ? [] : names.map(r => [...r.own][0])), ...row.cells.map(c => c.cell)];
+      row.label = short ? all ? n === 2 ? 'both of these' : 'all of these' : `the last ${count}` :
+                                and(names.map(r => by(r.gone ? put(low(r.label)) : low(again1(unmarked(r.label)))))
+                                        .map(t => t.replace(/:$/, '')));
+    }
     const name = row.label ?? row.line;
-    if (name) once(written.get(name) || name);
+    if (name && !row.shared) once(written.get(name) || name);
     const done = {
-      label: put(low(row.label ?? sayCell(row.line))),
+      shared: !!row.shared,
+      label: row.shared ? row.label : put(low(row.label ?? sayCell(row.line))),
       raw: unmarked(row.label || ''),
       cells: (row.cells || []).map(c => {
         c.h.forEach(h => once(written.get(h) || h));
@@ -1516,9 +1618,16 @@ globalThis.ReadAloudText ||= (() => {
       open(t) ? t + ', such as' :
                 t + ':';
   // such a line is no point of the list it stands in: it gets a sentence of its own
-  const own = p => p.sub.length > 0 && !!p.t && !/\b(?:following|these):$/i.test(tied(p.t, p.sub.length)) &&
-      tied(p.t, p.sub.length) === p.t + ':';
-  const point = p => p.sub.length ? p.t ? `${tied(p.t, p.sub.length)} ${list(p.sub)}` : list(p.sub) : p.t;
+  const PAIR = /^[^,;:.?!]{3,48}: \S/;
+  const pairish = p => !p.sub.length && PAIR.test(p.t) && words(p.t.split(':')[0]) < 7;
+  const own = p => p.pair ||
+      p.sub.length > 0 && !!p.t && !/\b(?:following|these):$/i.test(tied(p.t, p.sub.length)) &&
+          tied(p.t, p.sub.length) === p.t + ':';
+  const point = p => {
+    if (!p.sub.length || !p.t) return p.sub.length ? list(p.sub) : p.t;
+    const a = tied(p.t, p.sub.length), b = list(p.sub);
+    return pairish(p.sub[0]) && a === p.t + ':' ? `${p.t}. ${cap(b)}` : `${a} ${b}`;
+  };
   const parts = ps => {
     const out = [];
     for (const p of ps)
@@ -1574,6 +1683,7 @@ globalThis.ReadAloudText ||= (() => {
   const FEATURE =
       /^(?:feature|characteristic|parameter|variable|property|attribute|aspect|criterion|criteria)s?$/;
   function facing(rows, heads) {
+    rows = rows.filter(r => !r.shared);
     const hs = [...new Set(heads.slice(1).filter(Boolean))];
     const ls = [...new Set(rows.map(r => r.label).filter(Boolean))];
     const share = (a, f) => a.length ? a.filter(f).length / a.length : 0;
@@ -1696,7 +1806,7 @@ globalThis.ReadAloudText ||= (() => {
     ps.forEach((p, i) => {
       out.at(-1).push(p);
       if (i < ps.length - 1 && !ps[i + 1].c &&
-          (p.sub.length || own(ps[i + 1]) || full(p) || full(ps[i + 1]) ||
+          (p.sub.length || own(p) || own(ps[i + 1]) || full(p) || full(ps[i + 1]) ||
            /;\s/.test(p.t + ' ' + ps[i + 1].t) || TURNS.test(every([p]).join(' '))))
         out.push([]);
     });
@@ -1706,6 +1816,9 @@ globalThis.ReadAloudText ||= (() => {
   // sentence of its own the name is said again, or "they" would be the subtype cut twice and more, "They also
   // include ... They also include ..." only tires: then the name, and its points as they stand
   const choppy = rs => rs.length > 2 && !rs.some(r => r.some(p => p.sub.length));
+  const again1 = n => [...asides].some(a => low(a) === low(n)) ?
+      main(n) :
+      n;  // a name said again leaves its parenthesis away
   const inRuns = (ps, lead, again) => {
     const verb = lead.match(/,? (?:include|includes|shows)$/)?.[0] || '';
     const name = lead.slice(0, lead.length - verb.length);
@@ -1731,7 +1844,7 @@ globalThis.ReadAloudText ||= (() => {
           .map(
               (r, i, all) => !i                                                              ? list(r) :
                   own(r[0]) || full(r[0]) || /^also\b/i.test(r[0].t) || i > 1 && choppy(all) ? cap(list(r)) :
-                  name && words(name) < 6 && own(all[i - 1][0]) ? `${cap(name)}, also: ${list(r)}` :
+                  name && words(name) < 6 && own(all[i - 1][0]) ? `${cap(again1(name))}, also: ${list(r)}` :
                                                                   `Also, ${list(r)}`)
           .join('. ');
   const every = ps => ps.flatMap(p => [p.t, ...every(p.sub)]).filter(Boolean);
@@ -1803,6 +1916,7 @@ globalThis.ReadAloudText ||= (() => {
                n: and(c.h).replace(/:$/, '').replace(/:\s/g, ', '),
                raw: c.raw?.length === 1 ? c.raw[0] : '',
                p: c.p,
+               full: !!c.p[0] && (own(c.p[0]) || pairish(c.p[0])),
                v: [c.p, ...(c.more || [])]
                       .map(ps => plainList(ps, and(c.h).split('\u2063, ').at(-1).replace(/:$/, '')))
                       .filter(Boolean)
@@ -1832,6 +1946,10 @@ globalThis.ReadAloudText ||= (() => {
       brief: all.every(c => brief(c, 5))
     };
   }
+  const under = (c, n = c.n) => !n ? c.v :
+      /\?$/.test(n)                ? `${n} ${c.v}` :
+                     c.full ? `${stop(n)} ${cap(c.v)}` :
+                              `${n}: ${c.v}`;
   const brief = (c, n) => words(c.v) <= n && !/[,;:.?](\s|$)/.test(c.v) && !/[,;:?]/.test(c.n);
   const stop = t => /[.?!]$/.test(t) ? t : t + '.';
   function sentence(r, by = '', how) {
@@ -1844,6 +1962,7 @@ globalThis.ReadAloudText ||= (() => {
           `${by && /^([IVX]{1,4}|\d{1,3}\p{L}?|\p{Lu})$/u.test(r.label) ? low(by) + ' ' : ''}${r.label}`
               .replace(/:$/, '');
       const start = name && `For ${name}`;
+      const called = r.shared ? start : name;
       if (!full.length) return `${name ? start + ', ' : ''}nothing is listed.`;
       // "Attention: test A, 9; test B, 10. Memory: ...": names in two rows
       if (told.some(c => c.up)) {
@@ -1853,13 +1972,13 @@ globalThis.ReadAloudText ||= (() => {
           c.up && g?.up === c.up ? g.of.push(c) : sets.push({up: c.up, of: [c]});
         }
         return [
-          name, ...sets.flatMap(({up, of}) => {
+          called, ...sets.flatMap(({up, of}) => {
             const has = of.filter(c => c.v);
             const no = of.filter(c => !c.v).map(c => c.low || c.n);
             if (!has.length) return `Nothing listed for ${up || and(no)}`;
             if (!up || has.some(c => /[;:]|[.?!]\s/.test(c.v) || words(c.v) > 12))
               return [
-                ...has.map(c => `${cap(c.n)}: ${c.v}`),
+                ...has.map(c => cap(under(c, cap(c.n)))),
                 ...(no.length ? [`Nothing listed for ${and(of.filter(c => !c.v).map(c => c.n))}`] : [])
               ];
             return `${cap(up)}: ${
@@ -1883,7 +2002,7 @@ globalThis.ReadAloudText ||= (() => {
         });
         return `${
             lead[0] && lead.every(x => x === lead[0]) ? lead[0] :
-                                                        name && name + (/\?$/.test(name) ? ' ' : ': ')}${
+                                                        name && called + (/\?$/.test(name) ? ' ' : ': ')}${
                 [and([...of.map(c => `${c.v} for ${c.n}`), ...empty]), ...figures.map(c => `${c.n}, ${c.v}`)]
                     .join('; ')}.`;
       }
@@ -1891,22 +2010,29 @@ globalThis.ReadAloudText ||= (() => {
       // .... Findings include ...."
       if (how.sure.size && !signs) {
         const bits = full.map(c => how.sure.has(c.raw) ? natural(c.raw, c.n, c.p) : '');
-        const lead = !name                                      ? '' :
-            bits[0] && words(name) < 10 && !/[.:;?]/.test(name) ? start + ', ' :
-                                                                  stop(name) + ' ';
+        const lead = !name ? '' :
+            (bits[0] && words(name) < 10 || r.shared && full.length < 2) && !/[.:;?]/.test(name) ?
+                             start + ', ' :
+                             stop(called) + ' ';
+        const soft = /, $/.test(lead);
         if (bits.every(b => b && !/[,;]|\. | and /.test(b)) && words(bits.join(' ')) <= 44) {
           const t = and([...bits, ...(none.length ? [`nothing is listed for ${and(none)}`] : [])]);
-          return `${lead}${lead.startsWith('For ') ? t : cap(t)}.`;
+          return `${lead}${soft ? t : cap(t)}.`;
         }
         return lead +
-            [...bits.map((b, k) => b || `${full[k].n ? full[k].n + ': ' : ''}${full[k].v}`), ...empty]
-                .map((t, k) => stop(k || !lead.startsWith('For ') ? cap(t) : t))
+            [...bits.map((b, k) => b || under(full[k])), ...empty]
+                .map((t, k) => stop(k || !soft ? cap(t) : t))
                 .join(' ');
       }
       if (name && (signs || how.brief))
         return `${name && start + ': '}${
                 [...full.map(c => c.n ? `${c.n}, ${c.v}` : c.v), ...empty].join('; ')}.`;
-      return [name, ...full.map(c => c.n ? `${cap(c.n)}${/\?$/.test(c.n) ? '' : ':'} ${c.v}` : cap(c.v)), ...empty.map(cap)].filter(Boolean).map(stop).join(' ');
+      if (r.shared && full.length < 2 && full[0].n && !/[;:?]/.test(name) && !/\?$/.test(full[0].n))
+        return stop(`${start}, ${under(full[0])}`);
+      return [called, ...full.map(c => cap(under(c, cap(c.n)))), ...empty.map(cap)]
+          .filter(Boolean)
+          .map(stop)
+          .join(' ');
     }
     const apart = r.cells.map(c => list(c.p)).filter(Boolean);
     if (apart.length > 1)
@@ -1930,7 +2056,8 @@ globalThis.ReadAloudText ||= (() => {
     if (all.length > 1 && all.some(full)) return alone();  // so do points that are sentences
     if (all.length < 2 && !all[0]?.sub.length || words(name) > 8 || /[?.:]$/.test(name) || /\d/.test(name) ||
         DESCRIBES.test(name) || !members(name) || !all.every(p => !p.t || thing(p.t) && !ORDER.test(p.t)))
-      return own(all[0]) ? `${stop(name)} ${cap(v)}.` : `${name}${name.endsWith('?') ? '' : ':'} ${v}.`;
+      return own(all[0]) || pairish(all[0]) ? `${stop(name)} ${cap(v)}.` :
+                                              `${name}${name.endsWith('?') ? '' : ':'} ${v}.`;
     const many = several(name);
     return inRuns(
                all, `${name} ${many ? 'include' : 'includes'}`,
@@ -2035,11 +2162,12 @@ globalThis.ReadAloudText ||= (() => {
     }
     const title = low(sayCell(S.title.replace(new RegExp(MARK, 'gu'), '')));
     const said = [];
-    const add = (text, el, to, notes = []) => {
+    const add = (text, el, to, notes = [], at) => {
       text = neat(text.replace(/\u2063/g, ''));
       if (!words(text)) return;
       text = cap(text);
-      said.push({text: [text, ...notes].join(' '), el, to, own: notes.length ? text.split(' ').length : 0});
+      said.push(
+          {text: [text, ...notes].join(' '), el, to, own: notes.length ? text.split(' ').length : 0, at});
     };
     // The first column is a column like the others, and not the names of the rows, when its points are a list
     // as theirs are, when its name is of one kind with the other names ("low iron | high iron", "type 1 |
@@ -2056,23 +2184,25 @@ globalThis.ReadAloudText ||= (() => {
           new Set(cut.map(noun)).size < 2 && new Set(hs).size > 1;
     };
     for (const h of new Set(S.body.map(r => r.head).filter(Boolean))) {
-      const rs = S.body.filter(r => r.head === h);
+      const mine = S.body.filter(r => r.head === h);
+      const rs = mine.filter(r => !r.shared);
+      const loud = rs.filter(r => !r.silent);
       const firstOf = r => r.own?.values?.().next().value;
       const col = r => ({h: [h[0]], p: r.label ? points(firstOf(r)) : [], cell: firstOf(r)});
-      if (!h[0] || !rs.every(firstOf)) continue;
+      if (!h[0] || !rs.length || !rs.every(firstOf)) continue;
       const lists = h.length === 2 && rs.length > 1 && several(h[0]) && several(h[1]) &&
           rs.every(r => r.cells.length < 2) &&
-          (rs.some(r => !r.label) || rs.some(r => !r.cells[0]?.p.length) || trait(h[0]) && trait(h[1]));
+          (rs.some(r => !r.label) || loud.some(r => !r.cells[0]?.p.length) || trait(h[0]) && trait(h[1]));
       if (lists) {
         const at = S.body.indexOf(rs[0]);
         const all = {
           el: rs[0].el.parentElement,
           label: '',
           head: h,
-          own: new Set(rs.flatMap(r => [...r.own])),
+          own: new Set(mine.flatMap(r => [...r.own])),
           cells: [
             {h: [h[0]], p: rs.flatMap(r => col(r).p)},
-            {h: [h[1]], p: rs.flatMap(r => r.cells.flatMap(c => c.p))}
+            {h: [h[1]], p: mine.flatMap(r => r.cells.flatMap(c => c.p))}
           ]
         };
         S.body = S.body.filter(r => r.head !== h);
@@ -2082,7 +2212,7 @@ globalThis.ReadAloudText ||= (() => {
         continue;
       }
       const rest = r => r.cells.map(c => c.cell);
-      const alike = rs.filter(r => listed(firstOf(r)) && rest(r).some(listed)).length * 2 > rs.length;
+      const alike = loud.filter(r => listed(firstOf(r)) && rest(r).some(listed)).length * 2 > loud.length;
       const lonely = h === heads && rs.length < 2 && !listed(firstOf(rs[0])) && !rest(rs[0]).some(listed) &&
           !(strong(firstOf(rs[0])) && !rest(rs[0]).every(strong)) && !trait(rs[0].label) &&
           !FEATURE.test(one(noun(h[0])));
@@ -2104,7 +2234,10 @@ globalThis.ReadAloudText ||= (() => {
         for (const r of rs) {
           r.cells.unshift(col(r));
           r.label = '';
+          if (r.silent) r.gone = r.silent = false;
         }
+        for (const r of mine)
+          if (r.shared) r.own = new Set(r.cells.map(c => c.cell));
       }
     }
     // the ear cannot look ahead: the opening says what is compared, and by what. The name over the first
@@ -2166,7 +2299,7 @@ globalThis.ReadAloudText ||= (() => {
     for (const r of S.body)
       if (!r.gone) r.heard = ready(r, S);
     const how = new Map([...new Set(S.body.map(r => r.head).filter(Boolean))].map(
-        h => [h, manner(S.body.filter(r => r.head === h), h)]));
+        h => [h, manner(S.body.filter(r => r.head === h && !r.gone), h)]));
     for (const r of S.body) {
       if (r.gone) continue;
       const x = r.heard;
@@ -2191,7 +2324,7 @@ globalThis.ReadAloudText ||= (() => {
         text = `${r.label ? unmarked(r.label) + ': ' : ''}${
             and(r.cells.flatMap(c => lines(c.cell))
                     .map(t => low(sayCell(t.replace(new RegExp(MARK, 'gu'), '')))))}.`;
-      add(text, r.el, undefined, x.late);
+      add(text, r.el, r.to, x.late, r.at);
     }
     const last = S.rows.at(-1);
     for (const [k, n] of S.notes)
@@ -2616,13 +2749,14 @@ globalThis.ReadAloudText ||= (() => {
     return p ? region(p) : document.body;
   };
 
-  function inRow({text, el, to, own}) {
+  function inRow({text, el, to, own, at}) {
     const all = text.split(' '), more = own ? all.length - own : 0;
     if (more) text = all.slice(0, own).join(' ');
     let raw = '';
     const map = [], els = [el];
     while (to && els.at(-1) !== to && els.at(-1).nextElementSibling) els.push(els.at(-1).nextElementSibling);
-    for (const b of els.flatMap(e => blocks(e, e)))
+    for (const b of (at || els).flatMap(
+             e => blocks(e, e))) /* at: the cells a sentence about several rows comes from */
       if (b.map) {
         if (raw) {
           raw += ' ';
