@@ -7,13 +7,30 @@ import {way} from './ways.js';
 const VOWEL = /[AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻ]/;
 const SOUND = /[AIOQWYaiuæɑɒɔəɛɜɪʊʌᵻbdfhjklmnpstvwzðŋɡɹɾʃʒʤʧθ;:,.!?—…]/;
 const STOP = /[;:,.!?—…]/;
-export const list = new Map(), built = new Map();  // word -> its signs, or { DEFAULT, NOUN, None, ... }
+export const list = new Map(), built = new Map(),
+             names = new Map();  // word -> its signs, or { DEFAULT, NOUN, None, ... }; names of several
+                                 // words, which are said otherwise than each of them alone (French ones above
+                                 // all): the first word -> [its words, the signs of each]
 export function learn(text) {
   for (const l of text.split('\n')) {
     const i = l.indexOf('\t');
-    if (i > 0) list.set(l.slice(0, i), l.slice(i + 1));
+    if (i < 1) continue;
+    const k = l.slice(0, i), s = l.slice(i + 1);
+    if (!k.includes(' ')) {
+      list.set(k, s);
+      continue;
+    }
+    const w = k.split(' ');
+    names.set(w[0], [...names.get(w[0]) || [], [w, s.split(' ')]]);
   }
 }
+const bare = t => t.normalize('NFKC')
+                      .normalize('NFD')
+                      .replace(/\p{M}/gu, '')
+                      .replace(/[‘’ʼ]/g, "'")
+                      .replace(/[‐‑–]/g, '-')
+                      .toLowerCase()
+                      .replace(/^[^a-z]+|[^a-z]+$/g, '');
 // a word as it stands, or with its first letter the other way (misaki's grow_dictionary); several ways are
 // taken apart when they are needed
 const small = w => w === w.toLowerCase();
@@ -59,7 +76,7 @@ const ING = s => s && (SOFT.test(s) ? s.slice(0, -1) + 'ɾɪŋ' : s + 'ɪŋ');
 // parts that words of medicine and science are made of: they stand before a word the list knows (hepato +
 // splenomegaly)
 const PART = Object.fromEntries(
-    'non nˌɑn|pre pɹˌi|post pˌOst|anti ˌænti|hyper hˌIpəɹ|hypo hˌIpO|intra ˌɪntɹə|inter ˌɪntəɹ|supra sˌupɹə|infra ˌɪnfɹə|sub sˌʌb|peri pˌɛɹi|para pˌæɹə|trans tɹˌænz|micro mˌIkɹO|macro mˌækɹO|multi mˌʌlti|poly pˌɑli|hemi hˌɛmi|semi sˌɛmi|bi bˌI|tri tɹˌI|tetra tˌɛtɹə|un ˌʌn|re ɹˌi|over ˌOvəɹ|under ˌʌndəɹ|co kˌO|auto ˌɔɾO|immuno ˌɪmjənO|cardio kˌɑɹdiO|gastro ɡˌæstɹO|neuro nˌʊɹO|hepato hˌɛpəɾO|nephro nˌɛfɹO|thoraco θˌɔɹəkO|costo kˌɑstO|cerebro səɹˌibɹO|cranio kɹˌAniO|musculo mˌʌskjəlO|osteo ˌɑstiO|chondro kˌɑndɹO|fibro fˌIbɹO|broncho bɹˌɑŋkO|pneumo nˌumO|vaso vˌAzO|veno vˌinO|arterio ɑɹtˌɪɹiO|atrio ˌAtɹiO|ventriculo vɛntɹˌɪkjəlO|glomerulo ɡləmˌɛɹjəlO|tubulo tˌubjəlO|entero ˌɛntəɹO|ileo ˌɪliO|colo kˌOlO|recto ɹˌɛktO|ano ˌAnO|vesico vˌɛsəkO|uretero jəɹˌiɾəɹO|utero jˌuɾəɹO|cysto sˌɪstO|cholecysto kˌOləsˌɪstO|pancreatico pˌæŋkɹiˌæɾəkO|esophago əsˌɑfəɡO|laryngo ləɹˌɪŋɡO|pharyngo fəɹˌɪŋɡO|naso nˌAzO|oro ˌɔɹO|dermato dˌɜɹməɾO|lympho lˌɪmfO|thrombo θɹˌɑmbO|erythro əɹˌɪθɹO|leuko lˌukO|myelo mˌIəlO|myo mˌIO|angio ˌænʤiO|phospho fˌɑsfO|lipo lˌɪpO|glyco ɡlˌIkO|gluco ɡlˌukO|electro əlˌɛktɹO|radio ɹˌAdiO|ultra ˌʌltɹə|super sˌupəɹ|photo fˌOɾO|psycho sˌIkO|socio sˌOsiO|bio bˌIO|thermo θˌɜɹmO|hydro hˌIdɹO|pseudo sˌudO|retro ɹˌɛtɹO|endo ˌɛndO|epi ˌɛpə|exo ˌɛksO|iso ˌIsO|mono mˌɑnO|dys dˌɪs|mal mˌæl|tachy tˌækə|brady bɹˌAdə|meta mˌɛɾə|spondylo spˌɑndəlO|temporo tˌɛmpəɹO|occipito ɑksˌɪpəɾO|fronto fɹˌʌntO|parieto pəɹˌIəɾO|maxillo mæksˌɪlO|sterno stˌɜɹnO|sacro sˌækɹO|ilio ˌɪliO|lumbo lˌʌmbO|ischio ˌɪskiO|femoro fˌɛməɹO|tibio tˌɪbiO|genito ʤˌɛnəɾO|abdomino æbdˌɑmənO|cervico sˌɜɹvəkO|corticо kˌɔɹɾəkO'
+    'mc mək|non nˌɑn|pre pɹˌi|post pˌOst|anti ˌænti|hyper hˌIpəɹ|hypo hˌIpO|intra ˌɪntɹə|inter ˌɪntəɹ|supra sˌupɹə|infra ˌɪnfɹə|sub sˌʌb|peri pˌɛɹi|para pˌæɹə|trans tɹˌænz|micro mˌIkɹO|macro mˌækɹO|multi mˌʌlti|poly pˌɑli|hemi hˌɛmi|semi sˌɛmi|bi bˌI|tri tɹˌI|tetra tˌɛtɹə|un ˌʌn|re ɹˌi|over ˌOvəɹ|under ˌʌndəɹ|co kˌO|auto ˌɔɾO|immuno ˌɪmjənO|cardio kˌɑɹdiO|gastro ɡˌæstɹO|neuro nˌʊɹO|hepato hˌɛpəɾO|nephro nˌɛfɹO|thoraco θˌɔɹəkO|costo kˌɑstO|cerebro səɹˌibɹO|cranio kɹˌAniO|musculo mˌʌskjəlO|osteo ˌɑstiO|chondro kˌɑndɹO|fibro fˌIbɹO|broncho bɹˌɑŋkO|pneumo nˌumO|vaso vˌAzO|veno vˌinO|arterio ɑɹtˌɪɹiO|atrio ˌAtɹiO|ventriculo vɛntɹˌɪkjəlO|glomerulo ɡləmˌɛɹjəlO|tubulo tˌubjəlO|entero ˌɛntəɹO|ileo ˌɪliO|colo kˌOlO|recto ɹˌɛktO|ano ˌAnO|vesico vˌɛsəkO|uretero jəɹˌiɾəɹO|utero jˌuɾəɹO|cysto sˌɪstO|cholecysto kˌOləsˌɪstO|pancreatico pˌæŋkɹiˌæɾəkO|esophago əsˌɑfəɡO|laryngo ləɹˌɪŋɡO|pharyngo fəɹˌɪŋɡO|naso nˌAzO|oro ˌɔɹO|dermato dˌɜɹməɾO|lympho lˌɪmfO|thrombo θɹˌɑmbO|erythro əɹˌɪθɹO|leuko lˌukO|myelo mˌIəlO|myo mˌIO|angio ˌænʤiO|phospho fˌɑsfO|lipo lˌɪpO|glyco ɡlˌIkO|gluco ɡlˌukO|electro əlˌɛktɹO|radio ɹˌAdiO|ultra ˌʌltɹə|super sˌupəɹ|photo fˌOɾO|psycho sˌIkO|socio sˌOsiO|bio bˌIO|thermo θˌɜɹmO|hydro hˌIdɹO|pseudo sˌudO|retro ɹˌɛtɹO|endo ˌɛndO|epi ˌɛpə|exo ˌɛksO|iso ˌIsO|mono mˌɑnO|dys dˌɪs|mal mˌæl|tachy tˌækə|brady bɹˌAdə|meta mˌɛɾə|spondylo spˌɑndəlO|temporo tˌɛmpəɹO|occipito ɑksˌɪpəɾO|fronto fɹˌʌntO|parieto pəɹˌIəɾO|maxillo mæksˌɪlO|sterno stˌɜɹnO|sacro sˌækɹO|ilio ˌɪliO|lumbo lˌʌmbO|ischio ˌɪskiO|femoro fˌɛməɹO|tibio tˌɪbiO|genito ʤˌɛnəɾO|abdomino æbdˌɑmənO|cervico sˌɜɹvəkO|corticо kˌɔɹɾəkO'
         .split('|')
         .map(x => x.split(' ')));
 const strongest = s => s.includes('ˈ') ? s : stress(s, 2);
@@ -94,7 +111,7 @@ function find(w, end, deep) {
            w.endsWith('less') && at(w.slice(0, -4), s => s + 'ləs') ||
            w.endsWith('like') && at(w.slice(0, -4), s => s + 'lˌIk')))
     return b;
-  if (!deep && w.length > 6)
+  if (!deep && (w.length > 6 || w.startsWith('mc')))
     for (const p of Object.keys(PART)
              .filter(p => w.startsWith(p) && w.length - p.length > 3)
              .sort((a, b) => b.length - a.length)) {
@@ -189,7 +206,7 @@ export function number(t, unit) {
   return s;
 }
 const CUT =
-    /[$€£]?\d[\d,]*(?:\.\d+)?(?:st|nd|rd|th|s)?(?![a-z\d])|\.?\d[\d,.]*|[A-Z]{2,}(?:'?s)?(?![a-z])|[A-Z]?[a-z]+(?:'[a-z]+)*'?|[A-Z](?:'[a-z]+)?|\p{L}|[-–—_/]+|[^\s\p{L}\d]/gu;
+    /[A-Z][a-z]{1,4}[A-Z][a-z]{2,}(?:'s)?(?![A-Za-z])|[$€£]?\d[\d,]*(?:\.\d+)?(?:st|nd|rd|th|s)?(?![a-z\d])|\.?\d[\d,.]*|[A-Z]{2,}(?:'?s)?(?![a-z])|[A-Z]?[a-z]+(?:'[a-z]+)*'?|[A-Z](?:'[a-z]+)?|\p{L}|[-–—_/]+|[^\s\p{L}\d]/gu;
 const SHORT = {
   'dr.': 'doctor',
   'mr.': 'mister',
@@ -286,6 +303,20 @@ function parts(tok, next, before) {
   const space = /\d|\//.test(t);
   let dash = false;
   for (const [x] of t.matchAll(CUT)) {
+    if (/^[A-Z][a-z]+[A-Z]/.test(x)) {
+      const l = x.toLowerCase();
+      const q = x.replace(/'s$/, '');
+      const s = list.has(q) && pick(get(q));
+      if (s) {
+        out.push({w: x, said: q === x ? s : S(s), glue: !space && out.length > 0, dash});
+        dash = false;
+        continue;
+      }
+      (find(l) || /^mc/.test(l) ? [l] : x.match(/[A-Z][a-z]+(?:'s)?/g))
+          .forEach((w, k) => out.push({w, glue: !space && out.length > 0, dash: dash && !k}));
+      dash = false;
+      continue;
+    }  // a name with a capital inside is one word when the list knows it, and always behind Mc
     if (/^[-–—_]+$/.test(x)) {
       if (!out.length && /\d/.test(t)) out.push({w: 'minus'});
       dash = true;
@@ -315,6 +346,24 @@ export function sounds(text) {
   const P = words.map((w, i) => parts(w, words[i + 1]?.replace(/[^\p{L}]/gu, ''), words[i - 1]));
   const flat = [];
   const miss = new Set();
+  const B = words.map(bare);
+  // a name of several words, with spaces or hyphens between them, and nothing else: each word gets its own
+  // signs, so the mark still finds it
+  B.forEach((b, i) => {
+    for (const [W, X] of names.get(b.split('-')[0]) || []) {
+      const got = [];
+      let k = 0;
+      for (let j = i; j < B.length && k < W.length; j++) {
+        const q = B[j].split('-');
+        if (j > i && (P[j - 1].tail || P[j].lead) ||
+            q.some((x, n) => x !== W[k + n] && x !== W[k + n] + "'s"))
+          break;
+        got.push([j, q.map((x, n) => x === W[k + n] ? X[k + n] : S(X[k + n])).join(' ')]);
+        k += q.length;
+      }
+      if (k === W.length) got.forEach(([j, said]) => P[j].list = [{w: words[j], said}]);
+    }
+  });
   P.forEach((p, n) => {
     if (p.lead) flat.push({sign: p.lead, n});
     p.list.forEach((x, k) => flat.push({...x, n, k}));
@@ -343,8 +392,9 @@ export function sounds(text) {
     }
     if (x.stop) next = null;
     const w = /^[A-Za-z']+$/.test(x.w) ? !x.spell && spot[i] >= 0 && way(page, spot[i]) : undefined;
-    x.s = x.whole ? pick(get(x.whole), next == null) :
-        x.soft    ? stress(word(x.w, next, false, miss), -2) :
+    x.s = x.said ? x.said :
+        x.whole  ? pick(get(x.whole), next == null) :
+        x.soft   ? stress(word(x.w, next, false, miss), -2) :
         w ? stress(w, x.w === x.w.toLowerCase() || x.w.length === 1 || /^(?:In|By)$/.test(x.w) ? null : .5) :
         x.spell ? letters(x.w) :
                   word(x.w, next, near(i), miss) || '';

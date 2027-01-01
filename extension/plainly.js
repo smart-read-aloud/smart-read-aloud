@@ -34,7 +34,17 @@ const UNIT = {
   dose: 'dose',
   beats: 'beat',
   breaths: 'breath',
-  cells: 'cell'
+  cells: 'cell',
+  cell: 'cell',
+  gm: 'gram',
+  ug: 'microgram',
+  uL: 'microliter',
+  ul: 'microliter',
+  cc: 'cc',
+  lb: 'pound',
+  lbs: 'pound',
+  oz: 'ounce',
+  ft: 'foot'
 };
 const PRE = {
   mc: 'micro',
@@ -49,6 +59,8 @@ const PRE = {
   d: 'deci',
   M: 'mega'
 };
+const WHOLE = /^(?:day|week|month|year|dose|beats|breaths|cells?)$/;  // the page's own words stay as they
+                                                                      // are: a 5 day course
 const ALONE = /^(?:V|Pa|Osm|osm|s)$/;  // too short or too rare to stand for a unit right behind a number: 3
                                        // V, the 1980s
 function unit(u, many) {
@@ -57,19 +69,36 @@ function unit(u, many) {
   if (!w)
     for (const p in PRE)
       if (b.length > p.length && b.startsWith(p) && UNIT[b.slice(p.length)] &&
-          !/^(?:min|h|hr|d|day|week|month|year|dose|beats|breaths|cells)$/.test(b.slice(p.length))) {
+          !/^(?:min|h|hr|d|day|week|month|year|dose|beats|breaths|cells?|gm|ug|u[lL]|cc|lbs?|oz|ft)$/.test(
+              b.slice(p.length))) {
         const x = UNIT[b.slice(p.length)];
         w = PRE[p] + (/unit|equiv/.test(x) ? '-' : '') + x;
         break;
       }  // "milli-units" with a break: run together it sounds like "million units"
   return w &&
-      (e ? (/[2²]/.test(e[2]) ? 'square ' : 'cubic ') : '') + w + (many && !/hertz$/.test(w) ? 's' : '');
+      (e ? (/[2²]/.test(e[2]) ? 'square ' : 'cubic ') : '') +
+      (many && w === 'foot' ? 'feet' : w + (many && !/hertz$|^cc$/.test(w) ? 's' : ''));
 }
+// tied to its number by a hyphen a measure describes what follows, and people say it in the singular: a 5-cm
+// mass, an 8-kg (18-lb) weight loss, a 3-cm (1.2-in) wound, a 24-h recording
+const TIED = {
+  in : 'inch',
+  yr: 'year',
+  wk: 'week',
+  mo: 'month'
+};
+const TIE =
+    /(?<![\w.,/]|[\w]-)(?:(\d{1,3}(?:\.\d+)?)-)?(\d[\d.,]*)-((?:[cmkdnµμu]?m|[mkµμunp]?g|gm|mcg|[mdµμu]?[lL]|cc|lbs?|oz|in|ft|hr?|min|sec|yr|wk|mo|m?mol|mEq|mOsm|kcal|IU|U|[kM]?Hz)(?:\/[a-zA-Zµμ]+[23²³]?){0,2})(?![A-Za-z\d/²³+]|-\d)/g;
 const spell = t => [...t.toUpperCase()].join(' ');
 // own: for a voice that gets sounds (Kokoro): no other spellings, and a hyphen stays, because sounds.js says
 // what it means
 export function plainly(t, own) {
-  t = t.replace(/[‐‑]/g, '-');
+  t = t.replace(/[‐‑]/g, '-')
+          .replace(
+              /(?<=\/\s?[cmµμ]?m|\d\s?[cmkµμ]?m)\^([23])(?!\d)/g, '$1');  // mm^3 is typed for a raised 3
+  t = t.replace(
+      /(?<=\d(?:\s?[cm]m)?)\s?[x×]\s?(?=\d[\d.]*(?:(?:\s?[cm]m)?\s?[x×]\s?\d[\d.]*)?(?:\s|-)?[cm]m\b)/g,
+      ' by ');  // a 2 x 3 cm mass
   t = t.replace(
       new RegExp(
           `\\b(${AFTER}\\s+)(${
@@ -84,7 +113,13 @@ export function plainly(t, own) {
       /\b(VI{1,3}|I{2,3}|IX|XI{1,3})([abAB])?\b(?!-)/g,
       (_, r, s) =>
           ROMAN[r] + (s ? ' ' + s : ''));  // these can be nothing else; IV alone may be intravenous and stays
-  t = t.replace(/\bmm\s?Hg\b/g, 'millimeters of mercury')
+  t = t.replace(TIE, (m, from, n, u) => {
+    const [a, ...per] = u.split('/').map(x => TIED[x] || unit(x));
+    return !a || per.some(x => !x) ?
+        m :
+        `${from ? from + (+from < +n ? ' to ' : '-') : ''}${n}-${a}${per.map(x => '-per-' + x).join('')}`;
+  });
+  t = t.replace(/\bmm\s?\/?\s?Hg\b/g, 'millimeters of mercury')
           .replace(/(\d%?)\s?[–‒]\s?(?=\d)/g, '$1 to ')
           .replace(
               /(?<![\d.,/-])(\d{1,3}(?:\.\d+)?)-(\d{1,3}(?:\.\d+)?)(?![\d.,]*[-/\d])/g,
@@ -92,11 +127,14 @@ export function plainly(t, own) {
           .replace(/(^|[\s(:,;=])−\s?(?=\d)/g, '$1minus ');
   t = t.replace(
       /(?<![A-Za-z\d.,]|[A-Za-z]-)(\d[\d.,]*)\s?((?:[a-zA-Zµμ]+[23²³]?)?(?:\/[a-zA-Zµμ]+[23²³]?){0,2})(?![\w/²³])/g,
-      (m, n, u) => {
+      (m, n, u, at, all) => {
         if (!u || !m.includes(' ') && !u.includes('/') && ALONE.test(u) || ALONE.test(u) && u !== 's')
           return m;
         const [a, ...per] = u.split('/');
-        const one = a ? unit(a, n !== '1') : '';
+        const alone = /\ban? (?:\d[\d.]*(?: ?[cm]m| centimeters?| millimeters?)? ?(?:x|×|by) ?)*$/i.test(
+                          all.slice(Math.max(0, at - 40), at)) &&
+            /^,? (?!of\b)[a-z]/.test(all.slice(at + m.length));
+        const one = !a ? '' : WHOLE.test(a) ? a : unit(a, n !== '1' && !alone);
         const rest = per.map(p => unit(p));
         return a && !one || rest.some(x => !x) ?
             m :

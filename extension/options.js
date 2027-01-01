@@ -55,9 +55,10 @@ const play = () => {
 sound.onplay = sound.onpause = sound.onended = on;
 $('#hear').onclick = () => sound.paused || sound.ended ? play() : sound.pause();
 $('#voice').onchange = async e => {
+  const was = !sound.paused;
   await chrome.runtime.sendMessage({type: 'do', save: {voice: e.target.value}});
-  if (!sound.paused) play();
-};
+  if (was) play();
+};  // asked before the saving: the sample may end while it is saved
 // the marking color, shown on a line of text exactly as on a page
 const style = document.createElement('style');
 style.textContent = C.css;
