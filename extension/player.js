@@ -6,11 +6,19 @@ import {Again} from './again.js';
 import {hurried, usual} from './pace.js';
 import './choices.js';
 import * as kept from './kept.js';
-const MORE = .3, LEAD = .05, AHEAD = 25, REST = 4, WARY = 4,
-      PATIENCE = 12;  // the mark leaves for the page this much before the word, so that it arrives with it.
-                      // AHEAD: seconds of sound that lie ready with Kokoro; REST: minutes without a sound,
-                      // then it gives its memory back. WARY: seconds without a sound from Google, then the
-                      // voice that would stand in wakes up; PATIENCE: seconds it may take for that
+const MORE = .3;
+const LEAD = .05;
+const AHEAD = 25;
+const REST = 4;
+const WARY = 4;
+const PATIENCE = 12;
+const FIRST =
+    25;  // the mark leaves for the page this much before the word, so that it arrives with it. AHEAD: seconds
+         // of sound that lie ready with Kokoro; REST: minutes without a sound, then it gives its memory back.
+         // WARY: seconds without a sound from Google, then the voice that would stand in wakes up; PATIENCE:
+         // seconds it may take for that. FIRST: seconds it may take the very first time on a computer, when
+         // Chrome builds all that the graphics chip needs (some 3 s on a quiet Mac, 5 on a busy one, and it
+         // keeps them); the bar says so meanwhile
 const tell = (type, more) => chrome.runtime.sendMessage({to: 'page', type, ...more}).catch(() => {});
 const audio = new Audio();
 audio.preservesPitch = true;
@@ -359,12 +367,18 @@ class Part {
     let m, since, watch;
     try {
       m = await mac();
+      if (r.first && !m.up() && r.parts[r.p] === this) tell('state', {state: 'waiting', why: 'first'});
       if (!await Promise.race([
             rouse(m, this.by, r.test).then(() => true),
-            this.by === r.voice && r.picked ?
-                new Promise(() => {}) :
-                new Promise(
-                    ok => setTimeout(ok, ((this.by === r.voice ? 8 : PATIENCE) + left / r.speed) * 1000))
+            this.by === r.voice && r.picked ? new Promise(() => {}) :
+                                              new Promise(
+                                                  ok => setTimeout(
+                                                      ok,
+                                                      ((r.first                 ? FIRST :
+                                                            this.by === r.voice ? 8 :
+                                                                                  PATIENCE) +
+                                                       left / r.speed) *
+                                                          1000))
           ]))
         throw Object.assign(new Error('not awake in time'), {late: true});
       if (r.test && !r.took) {
@@ -1119,7 +1133,8 @@ async function order(m) {
       mute: m.mute,
       picked: m.picked,
       test: m.test,
-      able: m.able
+      able: m.able,
+      first: m.first
     };
     if (!m.models.length && !list[0].from) ready(R);
     tell('state', {state: 'waiting'});

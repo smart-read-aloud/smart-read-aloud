@@ -91,9 +91,112 @@ async function start() {
     }
   });
   const t1 = performance.now();
-  await say(WARM, 'af_heart');
+  const side = await ahead(() => say(WARM, 'af_heart')).catch(async e => {
+    console.warn('not side by side:', e);
+    await say(WARM, 'af_heart');
+    return 0;
+  });
   await words;
-  return {load: Math.round(t1 - t0), warm: Math.round(performance.now() - t1)};
+  return {
+    load: Math.round(t1 - t0),
+    warm: Math.round(performance.now() - t1),
+    side
+  };  // side 0: it had to be done the old way, one after the other
+}
+// The first run has Chrome build a program for every kind of step, some 3 s of work the first time on a
+// computer. The engine waits for each program before it asks for the next, because it hands over one step at
+// a time (for the memory, see start). So for this one run it gets a stand-in for each at once, what it wants
+// done waits in line until the program is there, and Chrome builds them side by side. The sound is the same.
+// Answers how many were being built at the same time
+const begin = GPUComputePassEncoder.prototype.setPipeline;
+GPUComputePassEncoder.prototype.setPipeline = function(p) {
+  return begin.call(this, p.real || p);
+};
+async function ahead(run) {
+  const D = GPUDevice.prototype;
+  const Q = GPUQueue.prototype;
+  const B = GPUBuffer.prototype;
+  const was = [
+    [D, 'createComputePipelineAsync'], [D, 'createCommandEncoder'], [Q, 'submit'], [Q, 'writeBuffer'],
+    [B, 'mapAsync'], [B, 'destroy']
+  ].map(([o, k]) => [o, k, o[k]]);
+  const own = Object.fromEntries(was.map(([, k, f]) => [k, f]));
+  let line = Promise.resolve(), ours = false, open = 0, side = 0;
+  const turn = f => {
+    line = line.then(f);
+    line.catch(() => {});
+  };
+  D.createComputePipelineAsync = async function(d) {
+    if (!ours) return own.createComputePipelineAsync.call(this, d);
+    const p = {};
+    side = Math.max(
+        side,
+        ++open);  // the engine may still have a real encoder open from before, which takes only real programs
+    p.soon = own.createComputePipelineAsync.call(this, d).then(x => {
+      p.real = x;
+      open--;
+    });
+    p.soon.catch(() => {});
+    return p;
+  };
+  D.createCommandEncoder = function(d) {
+    ours = true;
+    const device = this;
+    const steps = [];
+    const needs = [];
+    const later = (o, ...names) =>
+        Object.fromEntries(names.map(k => [k, (...a) => { steps.push(() => o()[k](...a)); }]));
+    let real, pass;
+    return {
+      ...later(() => real, 'copyBufferToBuffer', 'clearBuffer'),
+      beginComputePass: x => {
+        steps.push(() => pass = real.beginComputePass(x));
+        return {
+          ...later(() => pass, 'dispatchWorkgroups', 'dispatchWorkgroupsIndirect', 'end'),
+          setPipeline: p => {
+            needs.push(p.soon);
+            steps.push(() => pass.setPipeline(p));
+          },
+          setBindGroup: (i, g, all, from, n) => {
+            const more = all ? [[...all.subarray(from, from + n)]] : [];
+            steps.push(() => pass.setBindGroup(i, g, ...more));
+          }
+        };
+      },  // all: the engine's own memory, so its numbers are taken down now
+      finish: () => ({
+        needs,
+        play: () => {
+          real = own.createCommandEncoder.call(device, d);
+          steps.forEach(f => f());
+          return real.finish();
+        }
+      })
+    };
+  };
+  Q.submit = function(l) {
+    const list = [...l];
+    turn(async () => {
+      for (const c of list) await Promise.all(c.needs || []);
+      own.submit.call(this, list.map(c => c.play ? c.play() : c));
+    });
+  };
+  Q.writeBuffer = function(b, at, data, from = 0, n = data.length - from) {
+    const copy = data.slice(from, from + n);
+    turn(() => own.writeBuffer.call(this, b, at, copy));
+  };
+  B.mapAsync = function(...a) {
+    return line.then(() => own.mapAsync.apply(this, a));
+  };
+  B.destroy = function() {
+    turn(() => own.destroy.call(this));
+  };
+  try {
+    await run();
+    await line;
+    return side;
+  } finally {
+    for (const [o, k, f] of was) o[k] = f;
+  }
 }
 const wake = () => waking ||= start().catch(e => {
   waking = session = ort = null;

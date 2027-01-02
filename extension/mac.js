@@ -66,13 +66,16 @@ const ask = (m, onSound) => new Promise((ok, no) => {
   return id;
 });
 export const awake = () => !!woken;
-let ms = 18;
-export const each = () => ms;  // each: how many ms a sound takes to be made on this computer, as last seen;
-                               // NONE: there is no graphics chip that could do it
+let risen = false, ms = 18;
+export const up = () => risen;
+export const each = () =>
+    ms;  // awake: it was called; up: it has come. each: how many ms a sound takes to be made on this
+         // computer, as last seen; NONE: there is no graphics chip that could do it
 export const NONE = 'no graphics chip';
 export function sleep(why = 'asleep') {
   worker?.terminate();
   worker = woken = null;
+  risen = false;
   const all = [...wait.values()];
   wait.clear();
   all.forEach(w => w.no(new Error(why)));
@@ -95,6 +98,7 @@ const wakeKokoro = test => woken ||= (async () => {
                                        };
                                        const r = await ask({what: 'wake', test});
                                        if (r.each) ms = r.each;
+                                       risen = true;
                                        return r;
                                      })().catch(e => {
   sleep();

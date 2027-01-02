@@ -33,7 +33,8 @@ else
     const WHY = {
       key: 'Google did not accept the key. Open settings',
       offline: 'No connection',
-      voice: 'The voice is not answering'
+      voice: 'The voice is not answering',
+      first: 'Getting the voice ready (first time only)'
     };
     const svg = p => `<svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor">${p}</svg>`;
     const PLAY = svg('<path d="M5 3l12 7-12 7z"/>');

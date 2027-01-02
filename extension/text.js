@@ -123,9 +123,18 @@ globalThis.ReadAloudText ||= (() => {
   // a voice drops and hurries inside parentheses: it gets commas instead; the words stay the same. f(x),
   // Ca(OH)2 and list marks such as a) are left alone
   const PLAIN =
-      /^(?:(?:very|often|usually|mostly) )?(?:for example|that is|however|overall|in general|in addition|long|short|sharp|thick|thin|flat|round|red|white|black|blue|yellow|brown|green|gr[ae]y|pink|purple|dark|bright|young|old|new|big|wide|narrow|deep|shallow|slow|fast|rapid|quick|strong|weak|clear|clean|sterile|fresh|open|closed|heavy|light|hot|smooth|rough|single|multiple|double|focal|diffuse|patchy|itchy|scaly|watery|bloody|greasy|waxy|shiny|crusty|sticky|foul-smelling)$/i;
-  const adjective = t =>
-      PLAIN.test(t) || quality(t) || words(t) < 4 && quality(t.replace(/^.*-(?=\p{L}{4,}$)/u, ''));
+      /^(?:(?:very|often|usually|mostly) )?(?:for example|that is|(?:loss|gain)-of-function|however|overall|in general|in addition|long|short|sharp|thick|thin|flat|round|red|white|black|blue|yellow|brown|green|gr[ae]y|pink|purple|dark|bright|young|old|new|big|wide|narrow|deep|shallow|slow|fast|rapid|quick|strong|weak|clear|clean|sterile|fresh|open|closed|heavy|light|hot|smooth|rough|single|multiple|double|focal|diffuse|patchy|itchy|scaly|watery|bloody|greasy|waxy|shiny|crusty|sticky|foul-smelling)$/i;
+  const kindWord = t => TRAIT.test(t.toLowerCase()) &&
+      !/^(?:(?:fe)?male|elderly|adult|obese|overweight|inpatient|outpatient)$/i.test(t);
+  const adjective = t => PLAIN.test(t) || quality(t) || kindWord(t) ||
+      words(t) < 4 && quality(t.replace(/^.*-(?=\p{L}{4,}$)/u, ''));
+  const SHORTFORM = /^\p{Lu}[\p{L}\d-]*\p{Lu}[\p{L}\d-]*$/u;
+  const SAMENOUN =
+      /^\s+(?:\p{Lu}[\p{L}\d-]*\p{Lu}[\p{L}\d-]*,\s+)*\p{Lu}[\p{L}\d-]*\p{Lu}[\p{L}\d-]*\s+(?!(?:and|or|with|without|for|from|in|on|of|to|by|at|if|is|are|was|were|may|can|than|as|but|not|due|during|after|before|when)\b)\p{Ll}{3,}/u;  // "ALT, AST levels": two short forms with one word between them are no two things
+  const onlyKind = t => {
+    const k = t.match(/^[^\p{L}]*(\p{L}[\p{L}-]*)\s+\(/u);
+    return !!k && adjective(k[1].toLowerCase());
+  };  // "Dietary (salt, sugar)" tells the kind and names no thing: it never stands behind "include"
   function level(t, point) {  // point: what stands in a cell. "Toxin a (from b), toxin c" is heard as three
                               // when all of it is commas: "toxin a, from b; toxin c"
     t = t.replace(/(\p{L})\((e?s)\)/gu, '$1$2');
@@ -174,8 +183,9 @@ globalThis.ReadAloudText ||= (() => {
       }
       if (point && c === ',' && !open.length && /^\s/.test(rest) &&
           (out.length === ended || !/^\s(?:(?:leading to|then)\b|(?:1[89]|20)\d\d(?!\d))/.test(rest))) {
-        if (!adjective(tidy(
-                out.slice(Math.max(part.tops.at(-1) + 1 || 0, part.from || 0)).replace(/^[\s,;:.]+/, ''))))
+        const item =
+            tidy(out.slice(Math.max(part.tops.at(-1) + 1 || 0, part.from || 0)).replace(/^[\s,;:.]+/, ''));
+        if (!adjective(item) && !(SHORTFORM.test(item) && SAMENOUN.test(rest)))
           part.tops.push(out.length);
         else
           part.from = out.length + 1;
@@ -917,7 +927,12 @@ globalThis.ReadAloudText ||= (() => {
       return false;  // called layout by the page, yet drawn as a table: small cells, each with its border
     return n.reduce((a, b) => a + b, 0) / n.length <= 40 && n.filter(Boolean).length >= 3;
   }
-  const lines = c => plainly(c).split(/\n+/).map(tidy).filter(Boolean);
+  const lines = c =>
+      plainly(c)
+          .replace(/(?<=[\p{Ll}\d]-)[^\S\n]*\n\s*(?=(?!(?:and|or|to|versus|vs)(?!\p{L}))\p{Ll})/gu, '')
+          .split(/\n+/)
+          .map(tidy)
+          .filter(Boolean);
   const bag = t => (sayCell(t.replace(/‹\w+›/g, '').replace(/[→⟶➔➜➞➡⇒⟹]/g, ' '))
                         .toLowerCase()
                         .match(/[\p{L}\p{N}][\p{L}\p{N}.%-]*/gu) ||
@@ -993,7 +1008,7 @@ globalThis.ReadAloudText ||= (() => {
       /[&/(]$|(?:^|\s)(?:and|or|of|the|an?|with|for|to|in|by|at|on|from|versus|vs\.?)$/i.test(a) ||
       /^[(&/]/.test(b) ||
       !/[.,;:!?]$/.test(a) &&
-          (!list && /^[\p{Lu}\d]/u.test(all) &&
+          (!list && /^(?:[↑↓]\s*)?[\p{Lu}\d]/u.test(all) &&
                /^(?:\p{Ll}{2,}|\p{Ll}(?=-))(?:-\p{Ll}+)*(?![\p{L}\d])/u.test(b) &&
                !UNIT.test(b.split(' ')[0]) &&
                !/^(?:mean|median|range|average|number|percent\w*|per)(?!\p{L})/u.test(b) &&
@@ -1008,9 +1023,7 @@ globalThis.ReadAloudText ||= (() => {
     if (c.querySelector('li')) return ls;
     ls.forEach((b, i) => {
       const a = ls[i - 1];
-      if (i && /[\p{Ll}\d]-$/u.test(a) && /^\p{Ll}/u.test(b))
-        out[out.length - 1] += b;
-      else if (i && goesOn(a, b, list, out.at(-1)))
+      if (i && goesOn(a, b, list, out.at(-1)))
         out[out.length - 1] += ' ' + b;
       else
         out.push(b);
@@ -1551,8 +1564,10 @@ globalThis.ReadAloudText ||= (() => {
         got.push({t: end ? end[1] : t, sub: p.sub, c: got.length ? c : '', el: p.el});
         c = end ? end[2].toLowerCase() : '';
       }
-      const all = got.map(p => ({t: put(low(sayPoint(p.t))), c: p.c, sub: join(p.sub), el: p.el}))
-                      .filter(p => p.t || p.sub.length);
+      const all =
+          got.map(
+                 p => ({t: put(low(sayPoint(p.t))), c: p.c, sub: join(p.sub), el: p.el, kind: onlyKind(p.t)}))
+              .filter(p => p.t || p.sub.length);
       const ones = ps.some(p => Number.isNaN(p.x)) ? [] : all.filter(pairish);
       if (ones.length && (ones.length * 2 < all.length || all.length < 2))
         for (const p of ones) p.pair = true;
@@ -1811,7 +1826,7 @@ globalThis.ReadAloudText ||= (() => {
   const ORDER =
       /^(?:avoid|give|start|stop|use|remove|treat|check|repeat|consider|add|begin|continue|discontinue|increase|decrease|reduce|obtain|perform|administer|monitor|observe|refer|replace|switch|take|apply|order|measure|test|screen|admit|provide|ensure|encourage|maintain|keep|limit|restrict|initiate|withhold|hold|do|try|correct|control|rule|identify|assess|evaluate|confirm|exclude|seek|call|wash|drink|eat|rest|ask|inform|educate|counsel|advise|recommend|select|choose|determine|calculate|place|insert|inject|infuse|titrate|taper|follow|understand|know|learn|see|inhibits|blocks|stimulates|increases|decreases|prevents|causes|binds|activates|relaxes|reduces|produces|converts|cleaves|acts|regulates|controls|carries|transports|stores|releases|secretes|supports|protects|helps|caused|defined|characterized|same|similar)\b(?!-)/i;
   const LOOSE =
-      /^(?:every|each|once|twice|daily|weekly|monthly|yearly|annually|immediately|only|until|often|usually|typically|commonly|generally|frequently|sometimes|occasionally|rarely|always|never|mostly|mainly|not|also|with|without|in|on|at|within|by|from|after|before|during|if|when|for|to|due|because|(?:more|less|most|least) (?:common|likely|frequent|often|severe)(?!\w* \w+ of))(?: |$)/i;
+      /^(?:initially|almost|nearly|every|each|once|twice|daily|weekly|monthly|yearly|annually|immediately|only|until|often|usually|typically|commonly|generally|frequently|sometimes|occasionally|rarely|always|never|mostly|mainly|not|also|with|without|in|on|at|within|by|from|after|before|during|if|when|for|to|due|because|(?:more|less|most|least) (?:common|likely|frequent|often|severe)(?!\w* \w+ of))(?: |$)/i;
   const QUAL =
       /(?:^| )(?:\w{3,}(?:ic|ous|ful|less|able|ible|ed)|normal|abnormal|high|low|absent|present|common|rare|unknown|unclear|variable|positive|negative|bilateral|unilateral|mild|moderate|severe|acute|chronic|minimal|central|peripheral|proximal|distal|sudden|gradual|intact|warm|cool|cold|dry|moist|pale|soft|firm|hard|tender|mobile|fixed|small|large|early|late|same|different)$/i;
   // "no fever and rash", "loss of hair and rash", "stop the drug and steroids": such a word would turn the
@@ -1869,7 +1884,8 @@ globalThis.ReadAloudText ||= (() => {
           .join('. ');
   const every = ps => ps.flatMap(p => [p.t, ...every(p.sub)]).filter(Boolean);
   const quality = t => words(t) < 4 && QUAL.test(t);
-  const thing = t => !LOOSE.test(t) && !quality(t) && !number(t);
+  const thing = t => !LOOSE.test(t) && !quality(t) && !number(t) && !kindWord(t);
+  const isThing = p => !p.t || !p.kind && thing(p.t);
   const COUNTED =
       /^(?:(?:less|more|greater) than(?: or equal to)?|at least|at most|about|approximately|up to|plus or minus)? ?[-−–]?[\d.,]+/;
   // the sentence without its subject ("the dose is 81"), or '' when it is not certain. name: as the page
@@ -1910,7 +1926,7 @@ globalThis.ReadAloudText ||= (() => {
     const the = /^(?:the|a|an|no|each|all|any|its|their)\s/i.test(n) ? '' : 'the ';
     const be = BE.has(w) || MEASURED.test(m) && !MANY.has(w);
     if (MANY.has(w))
-      return !measured && tops.every(thing) ? inRuns(ps, `${n} include`, 'They also include') : '';
+      return !measured && ps.every(isThing) ? inRuns(ps, `${n} include`, 'They also include') : '';
     if (SHOW.has(w))
       return measured || tops.some(t => number(t) || LOOSE.test(t)) ? '' :
           tops.every(t => quality(t))                               ? broken ? '' : `${n} is ${v}` :
@@ -1918,7 +1934,7 @@ globalThis.ReadAloudText ||= (() => {
                                                                      inRuns(ps, `${n} shows`, 'It also shows');
     if (!be && !BE_WORDS.has(w) || !be && all.some(t => number(t) || COUNTED.test(t))) return '';
     if (ps.length > 1 && !be && SEVERAL.has(w))
-      return tops.every(thing) ? inRuns(ps, `${the}${n} includes`, 'It also includes') : '';
+      return ps.every(isThing) ? inRuns(ps, `${the}${n} includes`, 'It also includes') : '';
     return sub || broken || ps.length > 1 && !tops.every(t => words(t) < 7 && (thing(t) || be)) ?
         '' :
         `${the}${n}${measured ? ` in ${unit}` : ''} is ${v}`;
@@ -2075,7 +2091,7 @@ globalThis.ReadAloudText ||= (() => {
     if (sure && (all.length < 2 || SHOW.has(noun(r.raw)) || MANY.has(noun(r.raw)))) return sure + '.';
     if (all.length > 1 && all.some(full)) return alone();  // so do points that are sentences
     if (all.length < 2 && !all[0]?.sub.length || words(name) > 8 || /[?.:]$/.test(name) || /\d/.test(name) ||
-        DESCRIBES.test(name) || !members(name) || !all.every(p => !p.t || thing(p.t) && !ORDER.test(p.t)))
+        DESCRIBES.test(name) || !members(name) || !all.every(p => isThing(p) && !ORDER.test(p.t)))
       return own(all[0]) || pairish(all[0]) ? `${stop(name)} ${cap(v)}.` :
                                               `${name}${name.endsWith('?') ? '' : ':'} ${v}.`;
     const many = several(name);
@@ -2144,8 +2160,7 @@ globalThis.ReadAloudText ||= (() => {
     S.begun = true;
     if (verb && !S.lists) return chain(`${it} ${more ? 'also ' : ''}${verb}`, `${it} also ${verb}`);
     S.lists = true;
-    return ps.every(p => !p.t || thing(p.t)) ? chain(`It ${more ? 'also ' : ''}lists`, 'It also lists') :
-                                               chain('', 'Also,');
+    return ps.every(isThing) ? chain(`It ${more ? 'also ' : ''}lists`, 'It also lists') : chain('', 'Also,');
   }
 
   // a table no rule can tell is read as it stands, row by row: whatever happens in here, the page is read on

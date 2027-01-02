@@ -41,11 +41,12 @@ const chosen = async () => {
     by: by === set.voice ? '' : by,
     why: own ? mute : 'limit',
     test: !C.known(chip),
-    able: C.known(chip) && !mute
+    able: C.known(chip) && !mute,
+    first: !chip
   };
-};  // mute: why the voice that is given sounds cannot read here, now or later as a stand-in; by: who reads
-    // instead of the chosen one, and why; test: nothing is known about the chip; able: it has shown that it
-    // is fast enough at this speed
+};  // first: the voice was never awake on this computer; mute: why the voice that is given sounds cannot read
+    // here, now or later as a stand-in; by: who reads instead of the chosen one, and why; test: nothing is
+    // known about the chip; able: it has shown that it is fast enough at this speed
 // A voice on this computer that is taken while Google's readings of the day are used up is for that day: back
 // is the voice of before, and it reads again as soon as there are new ones. Taken with readings left, it was
 // a choice and stays
@@ -54,8 +55,10 @@ async function take(v) {
   const {mac} = ReadAloudChoices;
   const was = back || voice;
   await local.set({voice: v, back: key && mac[v] && !mac[was] && await spent() ? was : null});
-  if (ReadAloudChoices.signs[v]) await local.remove('chip');
-}  // taken by hand, a voice that was too slow here is tried again
+  const {chip} = await local.get('chip');
+  if (ReadAloudChoices.signs[v] && chip) await local.set({chip: {...chip, till: 0}});
+}  // taken by hand, a voice that was too slow here is tried again (till 0: what was seen does not count any
+   // more, but it was awake here before)
 // used up, for each of Google's two models: it has refused for the day, or was asked as often as Google once
 // said it may be. spent: the better one is
 const empty = async () => {
